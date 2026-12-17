@@ -48,7 +48,7 @@ describe('Bun.serve with the fetch integration', () => {
     const app = serve({
       fetch: withCekatVisitor(async (request: Request, server: Server) => {
         const order = await request.json() as { amount: number; email: string };
-        const acknowledgement = await cekat.orderPaid(order.amount, 'IDR', { email: order.email });
+        const acknowledgement = await cekat.orders.paid({ orderId: 'ord-1', amount: order.amount, currency: 'IDR' }, { email: order.email });
         return Response.json({ eventKey: acknowledgement.eventKey, visitorId: currentVisitorId(), ip: server.requestIP(request)?.address });
       }),
     });
@@ -64,7 +64,7 @@ describe('Bun.serve with the fetch integration', () => {
     expect(ingest.received[0]).toMatchObject({
       authorization: 'Bearer bun-token',
       userAgent: `cekat-event-sdk-node/${SDK_VERSION} bun/${process.versions.bun}`,
-      body: { event_key: 'order_paid', visitor_id: 'bun-visitor', email: 'buyer@example.test', properties: { amount: 99.5, currency: 'IDR' } },
+      body: { event_key: 'order_paid', visitor_id: 'bun-visitor', email: 'buyer@example.test', properties: { order_id: 'ord-1', amount: 99.5, currency: 'IDR' } },
     });
   });
 

@@ -1,8 +1,15 @@
 import {
   ApiError,
   AuthenticationError,
+  BillingInterval,
   Client,
+  ContractError,
   EventDefinitionNotFoundError,
+  Orders,
+  PaymentMethod,
+  PurchaseType,
+  SalesChannel,
+  Subscriptions,
   ResponseDecodeError,
   TransportError,
   ValidationError,
@@ -17,7 +24,11 @@ import type {
   ClientOptions,
   EventInput,
   FetchLike,
+  Issue,
+  Item,
   JsonValue,
+  Order,
+  Subscription,
 } from '../../src/node/index.js';
 import * as NodeApi from '../../src/node/index.js';
 
@@ -30,8 +41,15 @@ type Assert<T extends true> = T;
 type ExpectedValueExportName =
   | 'ApiError'
   | 'AuthenticationError'
+  | 'BillingInterval'
   | 'Client'
+  | 'ContractError'
   | 'EventDefinitionNotFoundError'
+  | 'Orders'
+  | 'PaymentMethod'
+  | 'PurchaseType'
+  | 'SalesChannel'
+  | 'Subscriptions'
   | 'ResponseDecodeError'
   | 'TransportError'
   | 'ValidationError'
@@ -52,6 +70,15 @@ const event: EventInput = { email: 'ada@example.test', properties: { count: 1 } 
 const callOptions: CallOptions = {};
 const json: JsonValue = { enabled: true };
 const acknowledgement: Promise<Acknowledgement> = new Client('token', clientOptions).userLogin(event, callOptions);
+const item: Item = { productId: 'SKU-1', name: 'Kelas', quantity: 1, price: 150000 };
+const order: Order = { orderId: 'INV-1', amount: 150000, currency: 'IDR', purchaseType: PurchaseType.oneTime, salesChannel: SalesChannel.website, paymentMethod: PaymentMethod.qris, items: [item] };
+const subscription: Subscription = { subscriptionId: 'SUB-1', planId: 'pro', billingInterval: BillingInterval.month, isTrial: true };
+const orders: Orders = new Client('token', clientOptions).orders;
+const subscriptions: Subscriptions = new Client('token', clientOptions).subscriptions;
+const paid: Promise<Acknowledgement> = orders.paid(order, event, callOptions);
+const started: Promise<Acknowledgement> = subscriptions.started(subscription, event);
+const issue: Issue = { code: 'missing_required', property: 'order_id', message: 'order_id is required' };
+const contractError: Error = new ContractError('invalid', [issue], { rawBody: '', attempts: 1 });
 
 const validationError: Error = new ValidationError('invalid');
 const apiError: Error = new ApiError('bad request', 400, { rawBody: '', attempts: 1 });
@@ -66,6 +93,9 @@ const requestVisitor: string | undefined = runWithVisitorFromRequest({ headers: 
 
 void [
   acknowledgement,
+  contractError,
+  paid,
+  started,
   apiError,
   authenticationError,
   decodeError,

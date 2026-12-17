@@ -25,9 +25,9 @@ function successfulFetch(): FetchLike {
 function payloads(fetch: FetchLike): Record<string, unknown>[] {
   return (fetch as ReturnType<typeof vi.fn>).mock.calls.map(([, init]) => {
     const payload = JSON.parse((init as RequestInit).body as string) as Record<string, unknown>;
-    expect(payload.event_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(payload).not.toHaveProperty('event_id');
+    expect(payload).not.toHaveProperty('is_common');
     expect(payload.occurred_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-    delete payload.event_id;
     delete payload.occurred_at;
     return payload;
   });
@@ -53,9 +53,11 @@ describe('Client configuration', () => {
       message: 'accepted',
       eventKey: 'user_login',
       validatedProperties: ['email'],
+      duplicate: false,
+      warnings: [],
       rawBody: acknowledgement('user_login'),
     });
-    expect(fetch).toHaveBeenCalledWith('https://t.cekat.ai/api/events/ingest', expect.objectContaining({
+    expect(fetch).toHaveBeenCalledWith('https://t.cekat.ai/api/v2/events/ingest', expect.objectContaining({
       headers: expect.objectContaining({ authorization: 'Bearer token-not-in-payload' }),
     }));
 
@@ -88,8 +90,8 @@ describe('Client configuration', () => {
     const fetch = successfulFetch();
     const client = new Client('token', { baseURL: 'https://ingest.example/', fetch });
 
-    await client.orderPaid(125.75, 'IDR', { email: 'ada@example.test' });
-    expect(fetch).toHaveBeenCalledWith('https://ingest.example/api/events/ingest', expect.anything());
+    await client.orders.paid({ orderId: 'ord-1', amount: 125.75, currency: 'IDR' }, { email: 'ada@example.test' });
+    expect(fetch).toHaveBeenCalledWith('https://ingest.example/api/v2/events/ingest', expect.anything());
   });
 
   it('uses a 3-second timeout and two retries by default', async () => {
@@ -153,37 +155,47 @@ describe('Client configuration', () => {
 });
 
 describe('Client event facade', () => {
-  it('maps all six methods to their exact keys and common flags, without business_id', async () => {
+  it('maps every method to its exact key, without business_id, event_id or is_common', async () => {
     const fetch = successfulFetch();
     const client = new Client('token', { fetch });
-    const event = { email: 'ada@example.test', properties: { order: 'A-1' } };
+    const event = { email: 'ada@example.test', properties: { outlet: 'A-1' } };
+    const order = { orderId: 'ord-1', amount: 125.75, currency: 'IDR' };
+    const subscription = { subscriptionId: 'sub-1', planId: 'pro' };
 
     const acknowledgements = await Promise.all([
       client.userRegistration(event),
       client.userLogin(event),
-      client.orderCreated(125.75, 'IDR', event),
       client.formSubmitted(event),
-      client.orderPaid(125.75, 'IDR', event),
-      client.customEvent('trial_started', event),
+      client.orders.created(order, event),
+      client.orders.paid(order, event),
+      client.orders.canceled({ orderId: 'ord-1' }, event),
+      client.orders.refunded({ ...order, refundId: 'rf-1' }, event),
+      client.subscriptions.started(subscription, event),
+      client.subscriptions.changed(subscription, event),
+      client.subscriptions.canceled({ subscriptionId: 'sub-1' }, event),
+      client.customEvent('webinar_joined', event),
     ]);
 
-    expect(acknowledgements).toEqual([
-      expect.objectContaining({ success: true, eventKey: 'user_registration' }),
-      expect.objectContaining({ success: true, eventKey: 'user_login' }),
-      expect.objectContaining({ success: true, eventKey: 'order_created' }),
-      expect.objectContaining({ success: true, eventKey: 'form_submitted' }),
-      expect.objectContaining({ success: true, eventKey: 'order_paid' }),
-      expect.objectContaining({ success: true, eventKey: 'trial_started' }),
+    expect(acknowledgements.map((acknowledgement) => acknowledgement.eventKey)).toEqual([
+      'user_registration', 'user_login', 'form_submitted', 'order_created', 'order_paid', 'order_canceled', 'order_refunded',
+      'subscription_started', 'subscription_changed', 'subscription_canceled', 'webinar_joined',
     ]);
+    const typed = { order_id: 'ord-1', amount: 125.75, currency: 'IDR' };
     expect(payloads(fetch)).toEqual([
-      { event_key: 'user_registration', is_common: true, email: 'ada@example.test', properties: { order: 'A-1' } },
-      { event_key: 'user_login', is_common: true, email: 'ada@example.test', properties: { order: 'A-1' } },
-      { event_key: 'order_created', is_common: true, email: 'ada@example.test', properties: { order: 'A-1', amount: 125.75, currency: 'IDR' } },
-      { event_key: 'form_submitted', is_common: true, email: 'ada@example.test', properties: { order: 'A-1' } },
-      { event_key: 'order_paid', is_common: true, email: 'ada@example.test', properties: { order: 'A-1', amount: 125.75, currency: 'IDR' } },
-      { event_key: 'trial_started', is_common: false, email: 'ada@example.test', properties: { order: 'A-1' } },
+      { event_key: 'user_registration', email: 'ada@example.test', properties: { outlet: 'A-1' } },
+      { event_key: 'user_login', email: 'ada@example.test', properties: { outlet: 'A-1' } },
+      { event_key: 'form_submitted', email: 'ada@example.test', properties: { outlet: 'A-1' } },
+      { event_key: 'order_created', email: 'ada@example.test', properties: { outlet: 'A-1', ...typed } },
+      { event_key: 'order_paid', email: 'ada@example.test', properties: { outlet: 'A-1', ...typed } },
+      { event_key: 'order_canceled', email: 'ada@example.test', properties: { outlet: 'A-1', order_id: 'ord-1' } },
+      { event_key: 'order_refunded', email: 'ada@example.test', properties: { outlet: 'A-1', ...typed, refund_id: 'rf-1' } },
+      { event_key: 'subscription_started', email: 'ada@example.test', properties: { outlet: 'A-1', subscription_id: 'sub-1', plan_id: 'pro', is_trial: false } },
+      { event_key: 'subscription_changed', email: 'ada@example.test', properties: { outlet: 'A-1', subscription_id: 'sub-1', plan_id: 'pro' } },
+      { event_key: 'subscription_canceled', email: 'ada@example.test', properties: { outlet: 'A-1', subscription_id: 'sub-1' } },
+      { event_key: 'webinar_joined', email: 'ada@example.test', properties: { outlet: 'A-1' } },
     ]);
-    for (const [, init] of (fetch as ReturnType<typeof vi.fn>).mock.calls) {
+    for (const [input, init] of (fetch as ReturnType<typeof vi.fn>).mock.calls) {
+      expect(input).toBe('https://t.cekat.ai/api/v2/events/ingest');
       expect(JSON.parse((init as RequestInit).body as string)).not.toHaveProperty('business_id');
     }
   });
@@ -204,13 +216,12 @@ describe('Client event facade', () => {
     expect(payloads(fetch)).toEqual([
       {
         event_key: 'trial_started',
-        is_common: false,
         email: 'ada@example.test',
         visitor_id: 'explicit-visitor',
         properties: { state: 'before' },
       },
-      { event_key: 'outside_scope', is_common: false, email: 'ada@example.test' },
-      { event_key: 'ambient_event', is_common: false, email: 'ada@example.test', visitor_id: 'ambient-visitor' },
+      { event_key: 'outside_scope', email: 'ada@example.test' },
+      { event_key: 'ambient_event', email: 'ada@example.test', visitor_id: 'ambient-visitor' },
     ]);
   });
 
@@ -226,51 +237,68 @@ describe('Client event facade', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('sends orderPaid amount and currency as properties without mutating caller properties', async () => {
+  it('sends typed order fields, items and UTC dates as properties without mutating caller properties', async () => {
     const fetch = successfulFetch();
     const client = new Client('token', { fetch });
-    const properties = { order_id: 'ord-1' };
-    await client.orderPaid(125_000, ' IDR ', { email: 'ada@example.test', properties });
-    await client.orderPaid(12.5, 'USD', { email: 'ada@example.test' });
+    const properties = { outlet: 'Jakarta' };
+    await client.orders.paid({
+      orderId: 'INV-1', amount: 0, currency: 'IDR', couponCode: 'FREE100', discountAmount: 0, orderNumber: ' ',
+      paymentDueAt: new Date('2026-12-20T10:00:00+07:00'),
+      items: [{ productId: 'SKU-1', name: 'Kelas', quantity: 2, price: 50_000, variant: 'Pro', discountAmount: 0 }],
+    }, { email: 'ada@example.test', properties });
+    await client.subscriptions.started({ subscriptionId: 'SUB-1', plan: 'Pro', amount: 99, isTrial: true }, { email: 'ada@example.test' });
+    await client.orders.canceled({ orderId: 'INV-2', amount: 10, currency: 'IDR' }, { email: 'ada@example.test' });
     expect(payloads(fetch).map((payload) => payload.properties)).toEqual([
-      { order_id: 'ord-1', amount: 125_000, currency: ' IDR ' },
-      { amount: 12.5, currency: 'USD' },
+      {
+        outlet: 'Jakarta', order_id: 'INV-1', amount: 0, currency: 'IDR', coupon_code: 'FREE100', payment_due_at: '2026-12-20T03:00:00.000Z',
+        items: [{ product_id: 'SKU-1', name: 'Kelas', quantity: 2, price: 50_000, variant: 'Pro' }],
+      },
+      { subscription_id: 'SUB-1', plan: 'Pro', is_trial: true },
+      { order_id: 'INV-2', currency: 'IDR', amount: 10 },
     ]);
-    expect(properties).toEqual({ order_id: 'ord-1' });
+    expect(properties).toEqual({ outlet: 'Jakarta' });
   });
 
-  it('rejects invalid orderPaid amount, currency, and conflicting properties before delivery', async () => {
+  it('rejects missing required fields, invalid typed values and conflicting properties before delivery', async () => {
     const fetch = successfulFetch();
     const client = new Client('token', { fetch });
     const email = 'ada@example.test';
-    for (const [amount, currency, event, text] of [
-      [Number.NaN, 'IDR', { email }, 'amount'],
-      [Number.POSITIVE_INFINITY, 'IDR', { email }, 'amount'],
-      ['125' as never, 'IDR', { email }, 'amount'],
-      [1e16, 'IDR', { email }, 'properties.amount'],
-      [1, ' \t', { email }, 'currency'],
-      [1, undefined as never, { email }, 'currency'],
-      [1, 'IDR', { email, properties: { amount: 2 } }, '"amount"'],
-      [1, 'IDR', { email, properties: { currency: 'USD' } }, '"currency"'],
+    for (const [call, text] of [
+      [() => client.orders.paid({ amount: 1, currency: 'IDR' } as never, { email }), 'order_paid requires order_id'],
+      [() => client.orders.paid({ orderId: 'o', currency: 'IDR' }, { email }), 'order_paid requires amount'],
+      [() => client.orders.created({ orderId: 'o', amount: 1, currency: ' \t' }, { email }), 'order_created requires currency'],
+      [() => client.orders.refunded({ orderId: 'o', amount: 1, currency: 'IDR' }, { email }), 'order_refunded requires refund_id'],
+      [() => client.subscriptions.started({ subscriptionId: 's' }, { email }), 'subscription_started requires plan or plan_id'],
+      [() => client.subscriptions.canceled({} as never, { email }), 'subscription_canceled requires subscription_id'],
+      [() => client.orders.paid({ orderId: 'o', amount: Number.NaN, currency: 'IDR' }, { email }), 'order.amount'],
+      [() => client.orders.paid({ orderId: 'o', amount: '125' as never, currency: 'IDR' }, { email }), 'order.amount'],
+      [() => client.orders.paid({ orderId: 42 as never, amount: 1, currency: 'IDR' }, { email }), 'order.orderId'],
+      [() => client.orders.paid({ orderId: 'o', amount: 1, currency: 'IDR', paymentDueAt: '2026-01-01' as never }, { email }), 'order.paymentDueAt'],
+      [() => client.orders.paid({ orderId: 'o', amount: 1, currency: 'IDR', items: [{ productId: 'p', name: 'n', quantity: Infinity, price: 1 }] }, { email }), 'order.items[0].quantity'],
+      [() => client.subscriptions.started({ subscriptionId: 's', planId: 'p', isTrial: 'yes' as never }, { email }), 'isTrial'],
+      [() => client.orders.paid({ orderId: 'o', amount: 1, currency: 'IDR' }, { email, properties: { amount: 2 } }), '"amount"'],
+      [() => client.orders.paid({ orderId: 'o', amount: 1, currency: 'IDR' }, { email, properties: { order_id: 'x' } }), '"order_id"'],
+      [() => client.orders.paid(undefined as never, { email }), 'order must be an object'],
+      [() => client.orders.paid({ orderId: 'o', amount: 1, currency: 'IDR' }, undefined as never), 'event'],
     ] as const) {
       let outcome: Promise<unknown> | undefined;
-      expect(() => { outcome = client.orderPaid(amount, currency, event); }).not.toThrow();
+      expect(() => { outcome = call(); }).not.toThrow();
       await expect(outcome).rejects.toThrow(text);
       await expect(outcome).rejects.toBeInstanceOf(ValidationError);
     }
-    await expect(client.orderPaid(1, 'IDR', undefined as never)).rejects.toBeInstanceOf(ValidationError);
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('sends caller event IDs and timestamps unchanged across retries', async () => {
+  it('sends the same payload and timestamp across retries', async () => {
     const fetch = vi.fn()
       .mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
       .mockImplementationOnce(successfulFetch());
     const client = new Client('token', { fetch, retryCount: 1 });
-    await client.orderPaid(125.75, 'IDR', { email: 'ada@example.test', eventId: ' order-1 ', occurredAt: new Date('2026-09-13T08:15:30.250+07:00') });
+    await client.orders.paid({ orderId: 'order-1', amount: 125.75, currency: 'IDR' }, { email: 'ada@example.test', occurredAt: new Date('2026-09-13T08:15:30.250+07:00') });
     const bodies = fetch.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string));
-    expect(bodies[0]).toMatchObject({ event_id: 'order-1', occurred_at: '2026-09-13T01:15:30.250Z' });
+    expect(bodies[0]).toMatchObject({ occurred_at: '2026-09-13T01:15:30.250Z' });
+    expect(bodies[0]).not.toHaveProperty('event_id');
     expect(bodies[1]).toEqual(bodies[0]);
-    await expect(client.orderPaid(125.75, 'IDR', { email: 'ada@example.test', occurredAt: new Date(Number.NaN) })).rejects.toThrow('occurredAt');
+    await expect(client.orders.paid({ orderId: 'order-1', amount: 1, currency: 'IDR' }, { email: 'ada@example.test', occurredAt: new Date(Number.NaN) })).rejects.toThrow('occurredAt');
   });
 });

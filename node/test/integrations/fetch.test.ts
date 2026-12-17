@@ -89,14 +89,14 @@ describe('fetch-style visitor integration', () => {
     app.use((c, next) => runWithCekatVisitor(c.req.raw, next));
     app.post('/checkout', async (c) => {
       const order = await c.req.json<{ amount: number; email: string }>();
-      await client.orderPaid(order.amount, 'IDR', { email: order.email });
+      await client.orders.paid({ orderId: 'ord-1', amount: order.amount, currency: 'IDR' }, { email: order.email });
       return c.json({ visitorId: currentVisitorId() });
     });
     const response = await app.fetch(new Request('https://app.example.test/checkout', {
       method: 'POST', headers: { 'content-type': 'application/json', cookie: '_cekat_visitor_id=hono-visitor' }, body: JSON.stringify({ amount: 10, email: 'a@example.test' }),
     }));
     await expect(response.json()).resolves.toEqual({ visitorId: 'hono-visitor' });
-    expect(payloads[0]).toMatchObject({ event_key: 'order_paid', visitor_id: 'hono-visitor', properties: { amount: 10, currency: 'IDR' } });
+    expect(payloads[0]).toMatchObject({ event_key: 'order_paid', visitor_id: 'hono-visitor', properties: { order_id: 'ord-1', amount: 10, currency: 'IDR' } });
   });
 
   it('withCekatVisitor wraps a Hono or Elysia app.fetch', async () => {

@@ -10,9 +10,9 @@ import {
 } from '../../src/node/errors.js';
 import { buildPayload as buildPayloadWithClock, validateAccessToken } from '../../src/node/validation.js';
 
-const fixedClock = { now: () => new Date('2026-09-13T01:15:30.250Z'), newEventId: () => 'generated-event-id' };
-const buildPayload = (...args: [Parameters<typeof buildPayloadWithClock>[0], Parameters<typeof buildPayloadWithClock>[1], Parameters<typeof buildPayloadWithClock>[2], Parameters<typeof buildPayloadWithClock>[3]?]) =>
-  buildPayloadWithClock(args[0], args[1], args[2], args[3], fixedClock);
+const fixedClock = { now: () => new Date('2026-09-13T01:15:30.250Z') };
+const buildPayload = (...args: [Parameters<typeof buildPayloadWithClock>[0], Parameters<typeof buildPayloadWithClock>[1], Parameters<typeof buildPayloadWithClock>[2]?]) =>
+  buildPayloadWithClock(args[0], args[1], args[2], fixedClock);
 
 describe('strict local validation', () => {
   it('rejects blank access tokens without disclosing them', () => {
@@ -26,9 +26,9 @@ describe('strict local validation', () => {
   });
 
   it('rejects blank event keys and events without an identity', () => {
-    expect(expectValidationError(() => buildPayload(' \t', true, { email: 'ada@example.test' })).message)
+    expect(expectValidationError(() => buildPayload(' \t', { email: 'ada@example.test' })).message)
       .toContain('event key');
-    expect(expectValidationError(() => buildPayload('order_paid', true, {
+    expect(expectValidationError(() => buildPayload('order_paid', {
       email: ' \n ',
       phoneNumber: '\t',
       contactName: 'Ada',
@@ -36,7 +36,7 @@ describe('strict local validation', () => {
   });
 
   it('preserves identity/contact text while trimming explicit visitors and falling back to ambient visitors', () => {
-    const payload = buildPayload(' custom_event ', false, {
+    const payload = buildPayload(' custom_event ', {
       email: ' ada@example.test ',
       phoneNumber: ' +628123 ',
       contactName: ' Ada Lovelace ',
@@ -46,9 +46,7 @@ describe('strict local validation', () => {
 
     expect(payload).toEqual({
       event_key: ' custom_event ',
-      event_id: 'generated-event-id',
       occurred_at: '2026-09-13T01:15:30.250Z',
-      is_common: false,
       email: ' ada@example.test ',
       phone_number: ' +628123 ',
       contact_name: ' Ada Lovelace ',
@@ -56,40 +54,37 @@ describe('strict local validation', () => {
       properties: { nested: ['value', 12.5, null] },
     });
 
-    expect(buildPayload('user_login', true, {
+    expect(buildPayload('user_login', {
       email: 'fallback@example.test',
       visitorId: ' \t ',
     }, ' ambient-visitor ')).toMatchObject({ visitor_id: 'ambient-visitor' });
-    expect(buildPayload('user_login', true, { email: 'none@example.test' }, ' \t ')).not.toHaveProperty('visitor_id');
+    expect(buildPayload('user_login', { email: 'none@example.test' }, ' \t ')).not.toHaveProperty('visitor_id');
   });
 
   it.each([
-    ['user_registration', 'user_registration', true],
-    ['user_login', 'user_login', true],
-    ['order_created', 'order_created', true],
-    ['order_paid', 'order_paid', true],
-    ['custom_event', 'trial_started', false],
-  ])('shapes %s payload exactly', (_name, eventKey, isCommon) => {
-    expect(buildPayload(eventKey, isCommon, { email: 'person@example.test' })).toEqual({
+    ['user_registration', 'user_registration'],
+    ['user_login', 'user_login'],
+    ['form_submitted', 'form_submitted'],
+    ['custom_event', 'trial_started'],
+  ])('shapes %s payload exactly, without event_id or is_common', (_name, eventKey) => {
+    expect(buildPayload(eventKey, { email: 'person@example.test' })).toEqual({
       event_key: eventKey,
-      event_id: 'generated-event-id',
       occurred_at: '2026-09-13T01:15:30.250Z',
-      is_common: isCommon,
       email: 'person@example.test',
     });
   });
 
-  it('trims caller event IDs, serializes caller timestamps as UTC milliseconds, and generates both otherwise', () => {
-    expect(buildPayload('order_paid', true, {
+  it('serializes caller timestamps as UTC milliseconds, uses the call time otherwise, and sends no event_id', () => {
+    expect(buildPayload('order_paid', {
       email: 'person@example.test',
-      eventId: ' order-1 ',
       occurredAt: new Date('2026-09-13T08:15:30.250+07:00'),
-    })).toMatchObject({ event_id: 'order-1', occurred_at: '2026-09-13T01:15:30.250Z' });
-    expect(buildPayload('order_paid', true, { email: 'person@example.test', eventId: ' \t ' })).toMatchObject({ event_id: 'generated-event-id' });
-    const generated = buildPayloadWithClock('order_paid', true, { email: 'person@example.test' });
-    expect(generated.event_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    })).toMatchObject({ occurred_at: '2026-09-13T01:15:30.250Z' });
+    const generated = buildPayloadWithClock('order_paid', { email: 'person@example.test', eventId: 'ignored' } as never);
+    expect(generated.occurred_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(generated).not.toHaveProperty('event_id');
+    expect(generated).not.toHaveProperty('is_common');
     for (const occurredAt of [new Date(Number.NaN), new Date('+010000-01-01T00:00:00Z'), '2026-09-13' as never]) {
-      expect(expectValidationError(() => buildPayload('order_paid', true, { email: 'person@example.test', occurredAt })).message).toContain('occurredAt');
+      expect(expectValidationError(() => buildPayload('order_paid', { email: 'person@example.test', occurredAt })).message).toContain('occurredAt');
     }
   });
 
@@ -99,7 +94,7 @@ describe('strict local validation', () => {
       decimal: -12.5,
       nested: { values: [null, false, 'sku', -Number.MAX_SAFE_INTEGER] },
     };
-    const payload = buildPayload('order_paid', true, { email: 'ada@example.test', properties });
+    const payload = buildPayload('order_paid', { email: 'ada@example.test', properties });
 
     expect(payload.properties).toEqual(properties);
     expect(payload.properties).not.toBe(properties);
@@ -121,7 +116,7 @@ describe('strict local validation', () => {
     ['unsafe negative integer', Number.MIN_SAFE_INTEGER - 1],
   ])('rejects %s property values without disclosing their value', (_name, value) => {
     const secret = 'property-value-must-not-leak';
-    const error = expectValidationError(() => buildPayload('order_paid', true, {
+    const error = expectValidationError(() => buildPayload('order_paid', {
       email: 'ada@example.test',
       properties: { secret: value as never, secretValue: secret },
     }));
@@ -136,7 +131,7 @@ describe('strict local validation', () => {
     Object.defineProperty(properties, 'hidden', { enumerable: false, value: 'ignored' });
     Object.defineProperty(properties, Symbol('hidden'), { enumerable: false, value: 'ignored' });
 
-    expect(buildPayload('order_paid', true, {
+    expect(buildPayload('order_paid', {
       email: 'ada@example.test',
       properties: properties as never,
     }).properties).toEqual({ visible: { nested: 'value' } });
@@ -151,7 +146,7 @@ describe('strict local validation', () => {
     });
 
     for (const properties of [parsed, nullPrototype]) {
-      const copied = buildPayload('order_paid', true, {
+      const copied = buildPayload('order_paid', {
         email: 'ada@example.test',
         properties: properties as never,
       }).properties!;
@@ -180,7 +175,7 @@ describe('strict local validation', () => {
     });
 
     for (const properties of [changing, throwing]) {
-      const error = expectValidationError(() => buildPayload('order_paid', true, {
+      const error = expectValidationError(() => buildPayload('order_paid', {
         email: 'ada@example.test',
         properties: properties as never,
       }));
@@ -206,7 +201,7 @@ describe('strict local validation', () => {
     });
 
     for (const properties of [symbolKeyed, nestedSymbol, { arrayWithCustomProperty }, { sparseArray }, { accessorArray }]) {
-      const error = expectValidationError(() => buildPayload('order_paid', true, {
+      const error = expectValidationError(() => buildPayload('order_paid', {
         email: 'ada@example.test',
         properties: properties as never,
       }));
@@ -223,12 +218,12 @@ describe('strict local validation', () => {
     const shared = { value: 'reused' };
 
     for (const properties of [direct, indirect]) {
-      expect(expectValidationError(() => buildPayload('order_paid', true, {
+      expect(expectValidationError(() => buildPayload('order_paid', {
         email: 'ada@example.test',
         properties: properties as never,
       })).message).toContain('contains a cycle');
     }
-    expect(buildPayload('order_paid', true, {
+    expect(buildPayload('order_paid', {
       email: 'ada@example.test',
       properties: { first: shared, second: shared } as never,
     }).properties).toEqual({ first: shared, second: shared });
