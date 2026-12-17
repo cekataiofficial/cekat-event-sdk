@@ -14,4 +14,20 @@ public sealed record Acknowledgement(
     string Message,
     string EventKey,
     IReadOnlyList<string> ValidatedProperties,
-    string RawBody);
+    string RawBody)
+{
+    /// <summary>
+    /// The event ID Cekat assigned. For order and subscription events it is derived from the order, refund or
+    /// subscription ID.
+    /// </summary>
+    public string? EventId { get; init; }
+
+    /// <summary>Cekat already had this event and did not store it again. A duplicate is still a success.</summary>
+    public bool Duplicate { get; init; }
+
+    /// <summary>The contract version the event was checked against, for order and subscription events.</summary>
+    public int? ContractVersion { get; init; }
+
+    /// <summary>Remarks that did not reject the event, such as a missing recommended property.</summary>
+    public IReadOnlyList<Issue> Warnings { get; init; } = [];
+}

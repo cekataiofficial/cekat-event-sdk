@@ -136,9 +136,9 @@ public sealed class CekatVisitorMiddlewareTests
                     app.UseRouting();
                     app.UseEndpoints(endpoints =>
                     {
-                        endpoints.MapPost("/checkout", async (Order order, CekatClient cekat) =>
+                        endpoints.MapPost("/checkout", async (Checkout order, CekatClient cekat) =>
                         {
-                            var acknowledgement = await cekat.OrderPaidAsync(order.Amount, order.Currency, new EventInput(Email: order.Email));
+                            var acknowledgement = await cekat.Orders.PaidAsync(new Order { OrderId = "ord-1", Amount = order.Amount, Currency = order.Currency }, new EventInput(Email: order.Email));
                             _ = Task.Run(async () =>
                             {
                                 await Task.Delay(50);
@@ -151,7 +151,7 @@ public sealed class CekatVisitorMiddlewareTests
             .StartAsync();
 
         using var client = host.GetTestClient();
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/checkout") { Content = JsonContent.Create(new Order(99.5m, "IDR", "buyer@example.test")) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/checkout") { Content = JsonContent.Create(new Checkout(99.5m, "IDR", "buyer@example.test")) };
         request.Headers.Add(CekatConstants.VisitorHeader, " visitor-1 ");
         request.Headers.Add("Cookie", "_cekat_visitor_id=cookie");
         using var response = await client.SendAsync(request);
@@ -161,11 +161,11 @@ public sealed class CekatVisitorMiddlewareTests
         var bodies = await ingest.WaitForAsync(2);
         Assert.All(bodies, body => Assert.Equal("visitor-1", body.GetProperty("visitor_id").GetString()));
         Assert.Equal(["order_paid", "user_login"], bodies.Select(body => body.GetProperty("event_key").GetString()!));
-        Assert.Equal("""{"amount":99.5,"currency":"IDR"}""", bodies[0].GetProperty("properties").GetRawText());
+        Assert.Equal("""{"order_id":"ord-1","currency":"IDR","amount":99.5}""", bodies[0].GetProperty("properties").GetRawText());
         await host.StopAsync();
     }
 
-    private sealed record Order(decimal Amount, string Currency, string Email);
+    private sealed record Checkout(decimal Amount, string Currency, string Email);
 
     /// <summary>A real Kestrel server standing in for the Cekat ingest API.</summary>
     private sealed class FakeIngest : IAsyncDisposable

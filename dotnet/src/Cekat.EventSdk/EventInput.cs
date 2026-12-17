@@ -2,7 +2,7 @@ namespace Cekat.EventSdk;
 
 /// <summary>
 /// An identity-bearing event. At least one of <see cref="Email"/> or <see cref="PhoneNumber"/> must be nonblank.
-/// Identity strings are sent unchanged; they are trimmed only to check for blank values.
+/// Identity strings are sent unchanged; they are trimmed only to check for blank values. Cekat assigns the event ID.
 /// </summary>
 /// <param name="Email">The contact email address.</param>
 /// <param name="PhoneNumber">The contact phone number.</param>
@@ -13,7 +13,6 @@ namespace Cekat.EventSdk;
 /// Values may be null, booleans, strings, finite numbers within ±9,007,199,254,740,991 when integral, lists, and nested objects.
 /// </param>
 /// <param name="VisitorId">An explicit visitor ID. When blank, the current visitor context is used.</param>
-/// <param name="EventId">A deduplication ID. When blank, the SDK generates a random UUID reused by every retry.</param>
 /// <param name="OccurredAt">When the event happened. Defaults to the time of the call.</param>
 public sealed record EventInput(
     string? Email = null,
@@ -21,5 +20,4 @@ public sealed record EventInput(
     string? ContactName = null,
     object? Properties = null,
     string? VisitorId = null,
-    string? EventId = null,
     DateTimeOffset? OccurredAt = null);

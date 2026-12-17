@@ -14,11 +14,9 @@ internal static class EventPayload
 
     public static byte[] Build(
         string? eventKey,
-        bool isCommon,
         EventInput? input,
         string? contextVisitorId,
-        Func<DateTimeOffset> now,
-        Func<string> newEventId)
+        Func<DateTimeOffset> now)
     {
         if (string.IsNullOrWhiteSpace(eventKey))
         {
@@ -35,7 +33,7 @@ internal static class EventPayload
             throw new CekatValidationException("at least one non-empty email or phone number is required");
         }
 
-        foreach (var (name, value) in new[] { ("event key", eventKey), ("email", input.Email), ("phone number", input.PhoneNumber), ("contact name", input.ContactName), ("event ID", input.EventId) })
+        foreach (var (name, value) in new[] { ("event key", eventKey), ("email", input.Email), ("phone number", input.PhoneNumber), ("contact name", input.ContactName) })
         {
             if (value is not null && !IsValidUnicode(value))
             {
@@ -48,9 +46,7 @@ internal static class EventPayload
         {
             writer.WriteStartObject();
             writer.WriteString("event_key", eventKey);
-            writer.WriteString("event_id", VisitorIdResolver.Normalize(input.EventId) ?? newEventId());
             writer.WriteString("occurred_at", FormatTimestamp(input.OccurredAt ?? now()));
-            writer.WriteBoolean("is_common", isCommon);
             WriteOptional(writer, "email", input.Email);
             WriteOptional(writer, "phone_number", input.PhoneNumber);
             WriteOptional(writer, "contact_name", input.ContactName);
@@ -72,37 +68,8 @@ internal static class EventPayload
         return buffer.WrittenSpan.ToArray();
     }
 
-    /// <summary>Returns a copy of <paramref name="input"/> whose properties include the order_paid arguments.</summary>
-    public static EventInput WithOrderPaidProperties(decimal amount, string? currency, EventInput? input)
-    {
-        if (string.IsNullOrWhiteSpace(currency))
-        {
-            throw new CekatValidationException("currency must be a non-empty string");
-        }
-
-        if (input is null)
-        {
-            throw new CekatValidationException("event input is required");
-        }
-
-        var properties = new List<KeyValuePair<string, object?>>();
-        if (input.Properties is not null)
-        {
-            foreach (var (key, value) in ObjectMembers(input.Properties, "properties"))
-            {
-                if (key is "amount" or "currency")
-                {
-                    throw new CekatValidationException($"properties must not contain \"{key}\"; pass it as the OrderPaidAsync argument");
-                }
-
-                properties.Add(new KeyValuePair<string, object?>(key, value));
-            }
-        }
-
-        properties.Add(new KeyValuePair<string, object?>("amount", amount));
-        properties.Add(new KeyValuePair<string, object?>("currency", currency));
-        return input with { Properties = properties };
-    }
+    /// <summary>Returns the members of a properties object, as the payload writer reads them.</summary>
+    internal static IEnumerable<KeyValuePair<string, object?>> Members(object properties) => ObjectMembers(properties, "properties");
 
     internal static string FormatTimestamp(DateTimeOffset value)
     {

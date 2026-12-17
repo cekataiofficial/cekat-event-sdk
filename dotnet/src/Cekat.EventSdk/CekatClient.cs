@@ -54,51 +54,39 @@ public sealed class CekatClient : IDisposable
         _jitter = jitter ?? (upperBound => Random.Shared.NextDouble() * upperBound);
         _delay = delay ?? ((duration, token) => Task.Delay(duration, token));
         _time = time ?? TimeProvider.System;
+        Orders = new Orders(TrackAsync);
+        Subscriptions = new Subscriptions(TrackAsync);
     }
+
+    /// <summary>Order events (created, paid, canceled, refunded) with a typed contract that Cekat checks.</summary>
+    public Orders Orders { get; }
+
+    /// <summary>Subscription events (started, changed, canceled) with a typed contract that Cekat checks.</summary>
+    public Subscriptions Subscriptions { get; }
 
     /// <summary>Tracks <c>user_registration</c>.</summary>
     /// <exception cref="CekatException">The event was invalid, rejected, or could not be delivered.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public Task<Acknowledgement> UserRegistrationAsync(EventInput input, CancellationToken cancellationToken = default) =>
-        TrackAsync("user_registration", true, () => input, cancellationToken);
+        TrackAsync("user_registration", () => input, cancellationToken);
 
     /// <summary>Tracks <c>user_login</c>.</summary>
     /// <exception cref="CekatException">The event was invalid, rejected, or could not be delivered.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public Task<Acknowledgement> UserLoginAsync(EventInput input, CancellationToken cancellationToken = default) =>
-        TrackAsync("user_login", true, () => input, cancellationToken);
-
-    /// <summary>Tracks <c>order_created</c>, sending <paramref name="amount"/> and <paramref name="currency"/> as properties.</summary>
-    /// <param name="amount">The order amount, sent as <c>properties.amount</c>.</param>
-    /// <param name="currency">A nonblank currency, sent unchanged as <c>properties.currency</c>.</param>
-    /// <param name="input">The event; its properties must not contain <c>amount</c> or <c>currency</c>.</param>
-    /// <param name="cancellationToken">Cancels the request or retry delay.</param>
-    /// <exception cref="CekatException">The event was invalid, rejected, or could not be delivered.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
-    public Task<Acknowledgement> OrderCreatedAsync(decimal amount, string currency, EventInput input, CancellationToken cancellationToken = default) =>
-        TrackAsync("order_created", true, () => EventPayload.WithOrderPaidProperties(amount, currency, input), cancellationToken);
+        TrackAsync("user_login", () => input, cancellationToken);
 
     /// <summary>Tracks <c>form_submitted</c>.</summary>
     /// <exception cref="CekatException">The event was invalid, rejected, or could not be delivered.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public Task<Acknowledgement> FormSubmittedAsync(EventInput input, CancellationToken cancellationToken = default) =>
-        TrackAsync("form_submitted", true, () => input, cancellationToken);
+        TrackAsync("form_submitted", () => input, cancellationToken);
 
-    /// <summary>Tracks <c>order_paid</c>, sending <paramref name="amount"/> and <paramref name="currency"/> as properties.</summary>
-    /// <param name="amount">The paid amount, sent as <c>properties.amount</c>.</param>
-    /// <param name="currency">A nonblank currency, sent unchanged as <c>properties.currency</c>.</param>
-    /// <param name="input">The event; its properties must not contain <c>amount</c> or <c>currency</c>.</param>
-    /// <param name="cancellationToken">Cancels the request or retry delay.</param>
-    /// <exception cref="CekatException">The event was invalid, rejected, or could not be delivered.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
-    public Task<Acknowledgement> OrderPaidAsync(decimal amount, string currency, EventInput input, CancellationToken cancellationToken = default) =>
-        TrackAsync("order_paid", true, () => EventPayload.WithOrderPaidProperties(amount, currency, input), cancellationToken);
-
-    /// <summary>Tracks a tenant-defined event.</summary>
+    /// <summary>Tracks an event of a definition you created in Cekat.</summary>
     /// <exception cref="CekatException">The event was invalid, rejected, or could not be delivered.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public Task<Acknowledgement> CustomEventAsync(string eventKey, EventInput input, CancellationToken cancellationToken = default) =>
-        TrackAsync(eventKey, false, () => input, cancellationToken);
+        TrackAsync(eventKey, () => input, cancellationToken);
 
     /// <summary>Runs <paramref name="action"/> with <paramref name="visitorId"/> as the current visitor.</summary>
     public static async Task<T> WithVisitorIdAsync<T>(string? visitorId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default)
@@ -120,11 +108,11 @@ public sealed class CekatClient : IDisposable
     /// <inheritdoc />
     public override string ToString() => $"CekatClient {{ Endpoint = {_options.Endpoint} }}";
 
-    private async Task<Acknowledgement> TrackAsync(string eventKey, bool isCommon, Func<EventInput> input, CancellationToken cancellationToken)
+    private async Task<Acknowledgement> TrackAsync(string eventKey, Func<EventInput> input, CancellationToken cancellationToken)
     {
         // Runs inside the returned task so validation errors fault the task instead of throwing synchronously.
         await Task.Yield();
-        var body = EventPayload.Build(eventKey, isCommon, input(), CurrentVisitorId(), _time.GetUtcNow, () => Guid.NewGuid().ToString("D"));
+        var body = EventPayload.Build(eventKey, input(), CurrentVisitorId(), _time.GetUtcNow);
         var attempts = 0;
         while (true)
         {

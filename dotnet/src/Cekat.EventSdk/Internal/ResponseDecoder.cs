@@ -29,18 +29,24 @@ internal static class ResponseDecoder
         [504] = "Gateway Timeout",
     };
 
-    /// <summary>Returns the acknowledgement for a valid 200 or throws the typed error for the response.</summary>
+    /// <summary>Returns the acknowledgement for a valid 2xx or throws the typed error for the response.</summary>
     public static Acknowledgement Decode(ReceivedResponse response, int attempts)
     {
-        if (response.StatusCode == 200)
+        if (response.StatusCode is >= 200 and < 300)
         {
             return DecodeSuccess(response, attempts);
         }
 
         string? message = null;
         string? code = null;
+        IReadOnlyList<Issue> errors = [];
         using (var document = Parse(response.Body))
         {
+            if (document?.RootElement is { ValueKind: JsonValueKind.Object } envelope && envelope.TryGetProperty("errors", out var list))
+            {
+                errors = Issues(list);
+            }
+
             if (document?.RootElement is { ValueKind: JsonValueKind.Object } root
                 && root.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False
                 && root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String && error.GetString() is { Length: > 0 } errorText)
@@ -62,6 +68,7 @@ internal static class ResponseDecoder
         {
             401 => new CekatAuthenticationException(message, code, response.Body, attempts),
             404 => new CekatEventDefinitionNotFoundException(message, code, response.Body, attempts),
+            422 => new CekatContractException(message, code, errors, response.Body, attempts),
             _ => new CekatApiException((HttpStatusCode)response.StatusCode, message, code, response.Body, attempts),
         };
     }
@@ -70,12 +77,12 @@ internal static class ResponseDecoder
     {
         if (response.BodyReadFailure is not null)
         {
-            throw new CekatResponseDecodeException("response body could not be read", response.Body, attempts, response.BodyReadFailure);
+            throw new CekatResponseDecodeException("response body could not be read", response.Body, attempts, response.BodyReadFailure, response.StatusCode);
         }
 
         if (response.BodyTruncated)
         {
-            throw new CekatResponseDecodeException($"response body exceeds {CekatConstants.MaximumResponseBodyBytes} bytes", response.Body, attempts);
+            throw new CekatResponseDecodeException($"response body exceeds {CekatConstants.MaximumResponseBodyBytes} bytes", response.Body, attempts, statusCode: response.StatusCode);
         }
 
         using var document = Parse(response.Body);
@@ -89,11 +96,41 @@ internal static class ResponseDecoder
             && validated.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String))
         {
             var properties = validated.EnumerateArray().Select(item => item.GetString()!).ToArray();
-            return new Acknowledgement(true, message, eventKey, Array.AsReadOnly(properties), Encoding.UTF8.GetString(response.Body));
+            return new Acknowledgement(true, message, eventKey, Array.AsReadOnly(properties), Encoding.UTF8.GetString(response.Body))
+            {
+                EventId = NonEmptyString(data, "event_id"),
+                Duplicate = data.TryGetProperty("duplicate", out var duplicate) && duplicate.ValueKind == JsonValueKind.True,
+                ContractVersion = data.TryGetProperty("contract_version", out var version) && version.ValueKind == JsonValueKind.Number
+                    && version.TryGetInt32(out var number) && number >= 0 ? number : null,
+                Warnings = data.TryGetProperty("warnings", out var warnings) ? Issues(warnings) : [],
+            };
         }
 
-        throw new CekatResponseDecodeException("response body is not a valid success envelope", response.Body, attempts);
+        throw new CekatResponseDecodeException("response body is not a valid success envelope", response.Body, attempts, statusCode: response.StatusCode);
     }
+
+    /// <summary>Reads a list of issues; entries without a string code and message are skipped.</summary>
+    private static Issue[] Issues(JsonElement list)
+    {
+        if (list.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        return list.EnumerateArray()
+            .Where(entry => entry.ValueKind == JsonValueKind.Object && OptionalString(entry, "code") is not null && OptionalString(entry, "message") is not null)
+            .Select(entry => new Issue(
+                OptionalString(entry, "code")!,
+                OptionalString(entry, "message")!,
+                OptionalString(entry, "property"),
+                OptionalString(entry, "expected"),
+                OptionalString(entry, "received"),
+                OptionalString(entry, "hint")))
+            .ToArray();
+    }
+
+    private static string? OptionalString(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     private static string? NonEmptyString(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text ? text : null;

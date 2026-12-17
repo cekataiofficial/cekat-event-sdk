@@ -58,6 +58,38 @@ public sealed class ClientResponseTests
         Assert.Single(handler.Requests);
     }
 
+    [Fact]
+    public async Task Contract_violations_and_v2_acknowledgement_fields_are_decoded()
+    {
+        const string violation = """{"success":false,"error":"invalid","code":"contract_violation","errors":[{"code":"missing_required","property":"order_id","message":"order_id is required"},{"code":1},{"code":"invalid_type","property":"items[0].price","expected":"number","received":"string","hint":"send a number","message":"bad"}]}""";
+        const string duplicate = """{"success":true,"data":{"success":true,"message":"dup","event_key":"order_paid","validated_properties":[],"event_id":"evt-1","duplicate":true,"contract_version":1,"warnings":[{"code":"missing_recommended","property":"items","message":"items is recommended"}]}}""";
+        const string lenient = """{"success":true,"data":{"success":true,"message":"ok","event_key":"x","validated_properties":[],"event_id":7,"duplicate":"yes","contract_version":-1,"warnings":{}}}""";
+        var handler = new TestHttpMessageHandler()
+            .Respond(HttpStatusCode.UnprocessableContent, violation)
+            .Respond(HttpStatusCode.UnprocessableContent, "not json")
+            .Respond(HttpStatusCode.Accepted, duplicate)
+            .Respond(HttpStatusCode.OK, lenient)
+            .Respond(HttpStatusCode.Created, "{");
+        using var client = TestClients.Create(handler);
+        var input = new EventInput(Email: "a");
+
+        var error = await Assert.ThrowsAsync<CekatContractException>(() => client.UserLoginAsync(input));
+        Assert.Equal((HttpStatusCode.UnprocessableContent, "contract_violation", 1), (error.StatusCode, error.Code, error.Attempts));
+        Assert.Equal([new Issue("missing_required", "order_id is required", "order_id"), new Issue("invalid_type", "bad", "items[0].price", "number", "string", "send a number")], error.Errors);
+        Assert.Empty((await Assert.ThrowsAsync<CekatContractException>(() => client.UserLoginAsync(input))).Errors);
+
+        var acknowledgement = await client.UserLoginAsync(input);
+        Assert.Equal(("evt-1", true, (int?)1), (acknowledgement.EventId, acknowledgement.Duplicate, acknowledgement.ContractVersion));
+        Assert.Equal([new Issue("missing_recommended", "items is recommended", "items")], acknowledgement.Warnings);
+
+        var plain = await client.UserLoginAsync(input);
+        Assert.Equal(((string?)null, false, (int?)null), (plain.EventId, plain.Duplicate, plain.ContractVersion));
+        Assert.Empty(plain.Warnings);
+
+        var decode = await Assert.ThrowsAsync<CekatResponseDecodeException>(() => client.UserLoginAsync(input));
+        Assert.Equal(HttpStatusCode.Created, decode.StatusCode);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.BadRequest, typeof(CekatApiException))]
     [InlineData(HttpStatusCode.Unauthorized, typeof(CekatAuthenticationException))]
