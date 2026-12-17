@@ -24,34 +24,100 @@ RSpec.describe CekatEventSdk::Client do
 
     expect(ack.message).to eq("accepted")
     request = transport.requests.first
-    expect(request[:uri]).to eq("https://ingest.example.test/api/events/ingest")
+    expect(request[:uri]).to eq("https://ingest.example.test/api/v2/events/ingest")
     expect(request[:headers]).to eq("Authorization" => "Bearer #{token}", "Content-Type" => "application/json",
                                     "User-Agent" => "cekat-event-sdk-ruby/#{CekatEventSdk::VERSION} ruby/#{RUBY_VERSION}")
     expect(request[:timeout]).to eq(3)
     expect(transport.payload).not_to have_key("business_id")
   end
 
-  it "maps every operation to its key, common flag, and order_paid arguments" do
+  let(:order) { CekatEventSdk::Order.new(order_id: "ord-1", amount: 125.75, currency: "IDR") }
+
+  it "maps every operation to its key with typed properties and no event_id or is_common" do
     transport = FakeTransport.new
     subject = client(transport)
-    event = CekatEventSdk::EventInput.new(email: "ada@example.test", properties: { order: "A-1" })
+    event = CekatEventSdk::EventInput.new(email: "ada@example.test", properties: { outlet: "A-1" })
+    subscription = CekatEventSdk::Subscription.new(subscription_id: "sub-1", plan_id: "pro")
     subject.user_registration(event)
-    subject.user_login({ email: "ada@example.test", properties: { order: "A-1" } })
-    subject.order_created(email: "ada@example.test", properties: { order: "A-1" }, amount: 125.75, currency: "IDR")
+    subject.user_login({ email: "ada@example.test", properties: { outlet: "A-1" } })
     subject.form_submitted(event)
-    subject.order_paid(event, amount: 125.75, currency: "IDR")
-    subject.custom_event("trial_started", event)
+    subject.orders.created(order, email: "ada@example.test", properties: { outlet: "A-1" })
+    subject.orders.paid({ order_id: "ord-1", amount: 125.75, currency: "IDR" }, event)
+    subject.orders.canceled(CekatEventSdk::Order.new(order_id: "ord-1", amount: 5), event)
+    subject.orders.refunded(order.with(refund_id: "rf-1"), event)
+    subject.subscriptions.started(subscription, event)
+    subject.subscriptions.changed(subscription, event)
+    subject.subscriptions.canceled({ subscription_id: "sub-1" }, event)
+    subject.custom_event("webinar_joined", event)
 
-    summary = 6.times.map { |index| transport.payload(index).values_at("event_key", "is_common", "properties") }
-    order = { "order" => "A-1" }
+    11.times { |index| expect(transport.payload(index).keys).not_to include("event_id", "is_common") }
+    summary = 11.times.map { |index| transport.payload(index).values_at("event_key", "properties") }
+    outlet = { "outlet" => "A-1" }
+    typed = outlet.merge("order_id" => "ord-1", "currency" => "IDR", "amount" => 125.75)
     expect(summary).to eq([
-                            ["user_registration", true, order],
-                            ["user_login", true, order],
-                            ["order_created", true, order.merge("amount" => 125.75, "currency" => "IDR")],
-                            ["form_submitted", true, order],
-                            ["order_paid", true, order.merge("amount" => 125.75, "currency" => "IDR")],
-                            ["trial_started", false, order]
+                            ["user_registration", outlet],
+                            ["user_login", outlet],
+                            ["form_submitted", outlet],
+                            ["order_created", typed],
+                            ["order_paid", typed],
+                            ["order_canceled", outlet.merge("order_id" => "ord-1")],
+                            ["order_refunded", outlet.merge("order_id" => "ord-1", "currency" => "IDR", "refund_id" => "rf-1", "amount" => 125.75)],
+                            ["subscription_started", outlet.merge("subscription_id" => "sub-1", "plan_id" => "pro", "is_trial" => false)],
+                            ["subscription_changed", outlet.merge("subscription_id" => "sub-1", "plan_id" => "pro")],
+                            ["subscription_canceled", outlet.merge("subscription_id" => "sub-1")],
+                            ["webinar_joined", outlet]
                           ])
+  end
+
+  it "sends items, UTC dates and a free order amount, leaving out blank and zero values" do
+    transport = FakeTransport.new
+    properties = { outlet: "Jakarta" }
+    client(transport).orders.paid(
+      CekatEventSdk::Order.new(order_id: "INV-1", amount: 0, currency: "IDR", order_number: " ", discount_amount: 0, coupon_code: "FREE100",
+                               payment_due_at: Time.new(2026, 12, 20, 10, 0, 0, "+07:00"),
+                               items: [CekatEventSdk::Item.new(product_id: "SKU-1", name: "Kelas", quantity: 2, price: 50_000, variant: "Pro")]),
+      email: "a@b.c", properties: properties
+    )
+    expect(transport.payload["properties"]).to eq(
+      "outlet" => "Jakarta", "order_id" => "INV-1", "currency" => "IDR", "coupon_code" => "FREE100", "payment_due_at" => "2026-12-20T03:00:00.000Z",
+      "amount" => 0, "items" => [{ "product_id" => "SKU-1", "name" => "Kelas", "quantity" => 2, "price" => 50_000, "variant" => "Pro" }]
+    )
+    expect(properties).to eq(outlet: "Jakarta")
+  end
+
+  it "checks typed inputs before any request" do
+    transport = FakeTransport.new
+    orders = client(transport).orders
+    subscriptions = client(transport).subscriptions
+    {
+      "order_paid requires order_id" => -> { orders.paid({ order_id: " ", amount: 1, currency: "IDR" }, email: "a@b.c") },
+      "order_paid requires amount" => -> { orders.paid({ order_id: "o", currency: "IDR" }, email: "a@b.c") },
+      "order_created requires currency" => -> { orders.created({ order_id: "o", amount: 1, currency: " " }, email: "a@b.c") },
+      "order_refunded requires refund_id" => -> { orders.refunded(order, email: "a@b.c") },
+      "subscription_started requires plan or plan_id" => -> { subscriptions.started({ subscription_id: "s" }, email: "a@b.c") },
+      "order.amount" => -> { orders.paid({ order_id: "o", amount: Float::NAN, currency: "IDR" }, email: "a@b.c") },
+      "order.items[0].quantity" => -> { orders.paid(order.with(items: [{ product_id: "p", name: "n", quantity: Float::INFINITY, price: 1 }]), email: "a@b.c") },
+      "order.currency must be a String" => -> { orders.paid(order.with(currency: :idr), email: "a@b.c") },
+      "invalid order attributes" => -> { orders.paid({ order_id: "o", unknown: 1 }, email: "a@b.c") },
+      "order must be" => -> { orders.paid("o", email: "a@b.c") },
+      '"amount"' => -> { orders.paid(order, email: "a@b.c", properties: { amount: 2 }) },
+      "properties.amount" => -> { orders.paid(order.with(amount: 1e16), email: "a@b.c") },
+      "email or phone number" => -> { orders.paid(order, contact_name: "Ada") }
+    }.each do |message, call|
+      expect(&call).to raise_error(CekatEventSdk::ValidationError, a_string_including(message))
+    end
+    expect(transport.requests).to be_empty
+  end
+
+  it "raises ContractError for a 422 without retrying" do
+    body = '{"success":false,"error":"invalid","code":"contract_violation",' \
+           '"errors":[{"code":"missing_required","property":"order_id","message":"order_id is required"}]}'
+    transport = FakeTransport.new([FakeTransport.response(422, body)])
+    expect { client(transport).orders.paid(order, email: "a@b.c") }.to raise_error(CekatEventSdk::ContractError) { |error|
+      expect(error).to have_attributes(status: 422, code: "contract_violation", attempts: 1)
+      expect(error.errors).to eq([CekatEventSdk::Issue.new(code: "missing_required", property: "order_id", message: "order_id is required")])
+    }
+    expect(transport.requests.size).to eq(1)
   end
 
   it "validates configuration and input before any request" do
@@ -62,10 +128,7 @@ RSpec.describe CekatEventSdk::Client do
       -> { subject.user_login(email: "a@b.c", unknown: 1) },
       -> { subject.user_login(CekatEventSdk::EventInput.new(email: "a@b.c"), email: "a@b.c") },
       -> { subject.user_login("a@b.c") },
-      -> { subject.custom_event(" ", email: "a@b.c") },
-      -> { subject.order_paid(email: "a@b.c", amount: Float::INFINITY, currency: "IDR") },
-      -> { subject.order_paid(email: "a@b.c", amount: 1, currency: " ") },
-      -> { subject.order_paid(email: "a@b.c", properties: { currency: "USD" }, amount: 1, currency: "IDR") }
+      -> { subject.custom_event(" ", email: "a@b.c") }
     ].each { |call| expect(&call).to raise_error(CekatEventSdk::ValidationError) }
     expect(transport.requests).to be_empty
 
@@ -98,7 +161,7 @@ RSpec.describe CekatEventSdk::Client do
   [429, 500, 502, 503, 504].each do |status|
     it "retries transient status #{status} with an identical body" do
       transport = FakeTransport.new([FakeTransport.response(status, "transient"), FakeTransport.success])
-      client(transport).order_paid(email: "a@b.c", amount: 1, currency: "IDR")
+      client(transport).orders.paid(order, email: "a@b.c")
       expect(transport.requests.size).to eq(2)
       expect(transport.requests.map { |request| request[:body] }.uniq.size).to eq(1)
     end

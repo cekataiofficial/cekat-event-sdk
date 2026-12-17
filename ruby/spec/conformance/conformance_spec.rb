@@ -11,7 +11,6 @@ require "time"
 # CEKAT_CONFORMANCE_* variables that scripts/conformance validates.
 RSpec.describe "Shared conformance" do
   required_env = %w[CEKAT_CONFORMANCE_BASE_URL CEKAT_CONFORMANCE_CONTROL_URL CEKAT_CONFORMANCE_ACCESS_TOKEN CEKAT_CONFORMANCE_FIXTURES].freeze
-  event_id_pattern = /\A\h{8}-\h{4}-4\h{3}-[89ab]\h{3}-\h{12}\z/
   occurred_at_pattern = /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\z/
   user_agent_pattern = %r{\Acekat-event-sdk-ruby/\d+\.\d+\.\d+\S*( .+)?\z}
 
@@ -75,16 +74,36 @@ RSpec.describe "Shared conformance" do
     properties = operation.key?("properties_recipe") ? recipe_properties(operation["properties_recipe"]) : source["properties"]
     event = CekatEventSdk::EventInput.new(
       email: source["email"], phone_number: source["phone_number"], contact_name: source["contact_name"],
-      visitor_id: source["visitor_id"], properties: properties, event_id: source["event_id"],
+      visitor_id: source["visitor_id"], properties: properties,
       occurred_at: source["occurred_at"] && Time.iso8601(source["occurred_at"])
     )
     case operation.fetch("name")
     when "user_registration" then client.user_registration(event)
     when "user_login" then client.user_login(event)
-    when "order_created" then client.order_created(event, amount: operation.fetch("amount"), currency: operation.fetch("currency"))
-    when "order_paid" then client.order_paid(event, amount: operation.fetch("amount"), currency: operation.fetch("currency"))
+    when "form_submitted" then client.form_submitted(event)
+    when "order_created" then client.orders.created(typed_input(operation, "order_id"), event)
+    when "order_paid" then client.orders.paid(typed_input(operation, "order_id"), event)
+    when "order_canceled" then client.orders.canceled(typed_input(operation, "order_id"), event)
+    when "order_refunded" then client.orders.refunded(typed_input(operation, "order_id"), event)
+    when "subscription_started" then client.subscriptions.started(typed_input(operation, "subscription_id"), event)
+    when "subscription_changed" then client.subscriptions.changed(typed_input(operation, "subscription_id"), event)
+    when "subscription_canceled" then client.subscriptions.canceled(typed_input(operation, "subscription_id"), event)
     when "custom_event" then client.custom_event(operation.fetch("event_key"), event)
     else raise "unknown operation #{operation['name']}"
+    end
+  end
+
+  # The typed input as a Hash with Time values; a fixture that omits the required ID tests the
+  # SDK's own check, so it is passed blank.
+  define_method(:typed_input) do |operation, required_id|
+    input = { required_id => "" }.merge(operation.fetch("input"))
+    input.to_h { |key, value| [key.to_sym, key.end_with?("_at") && value.is_a?(String) ? Time.iso8601(value) : value] }
+  end
+
+  define_method(:issues) do |values|
+    values.map do |value|
+      CekatEventSdk::Issue.new(code: value.fetch("code"), message: value.fetch("message"), property: value["property"],
+                               expected: value["expected"], received: value["received"], hint: value["hint"])
     end
   end
 
@@ -154,13 +173,16 @@ RSpec.describe "Shared conformance" do
       expect(error).to be_nil, "#{id}: #{error&.class} #{error&.message}"
       expect(result).to be_a(CekatEventSdk::Acknowledgement)
       if (ack = expected["acknowledgement"])
-        expect(result.to_h.slice(:message, :event_key, :validated_properties))
-          .to eq(message: ack["message"], event_key: ack["event_key"], validated_properties: ack["validated_properties"])
+        expect(result.to_h.slice(:message, :event_key, :validated_properties, :event_id, :duplicate, :contract_version, :warnings))
+          .to eq(message: ack["message"], event_key: ack["event_key"], validated_properties: ack["validated_properties"],
+                 event_id: ack["event_id"], duplicate: ack.fetch("duplicate", false), contract_version: ack["contract_version"],
+                 warnings: issues(ack.fetch("warnings", []))), id
       end
     else
       klass = {
         "validation_error" => CekatEventSdk::ValidationError, "authentication_error" => CekatEventSdk::AuthenticationError,
         "event_definition_not_found_error" => CekatEventSdk::EventDefinitionNotFoundError, "api_error" => CekatEventSdk::ApiError,
+        "contract_error" => CekatEventSdk::ContractError,
         "transport_error" => CekatEventSdk::TransportError, "response_decode_error" => CekatEventSdk::ResponseDecodeError
       }.fetch(expected["result"])
       expect(error&.class).to eq(klass), "#{id}: expected #{klass}, got #{error&.class} #{error&.message}"
@@ -172,6 +194,7 @@ RSpec.describe "Shared conformance" do
       expect(error.message).to eq(expected["error_message"]), id if expected.key?("error_message")
       expect(error.message).to eq(expected["server_error"]), id if expected.key?("server_error")
       expect(error.code).to eq(expected["server_code"]), id if expected.key?("server_code")
+      expect(error.errors).to eq(issues(expected.fetch("contract_errors"))), id if error.is_a?(CekatEventSdk::ContractError)
       if expected.key?("retained_body_bytes")
         expect(error.raw_body.bytesize).to eq(expected["retained_body_bytes"]), id
         expect(error.raw_body.b).to eq(expanded.b.byteslice(0, expected["retained_body_bytes"])), id if expanded
@@ -213,17 +236,14 @@ RSpec.describe "Shared conformance" do
       expect(entry.values_at("sequence", "method", "path")).to eq([index + 1, "POST", request["path"]]), id
       expect(entry.dig("headers", "authorization")).to eq([request["authorization"]]), id
       actual = JSON.parse(entry["body"])
-      %w[event_id occurred_at].each do |field|
+      expect(actual.keys).not_to include("event_id", "is_common"), id
+      %w[occurred_at].each do |field|
         next if request["payload"].key?(field)
 
         value = actual.delete(field)
         expect(value).to be_a(String), "#{id}: #{field}"
-        if field == "event_id"
-          expect(value).to match(event_id_pattern)
-        else
-          expect(value).to match(occurred_at_pattern)
-          expect(Time.iso8601(value)).to be_between(started - 1, finished + 1)
-        end
+        expect(value).to match(occurred_at_pattern)
+        expect(Time.iso8601(value)).to be_between(started - 1, finished + 1)
         expect(value).to eq(generated[field]), "#{id}: #{field} reused" if generated.key?(field)
         generated[field] = value
       end
@@ -240,7 +260,7 @@ RSpec.describe "Shared conformance" do
       ->(value) { value["responses"][0]["headers"] = 1 },
       ->(value) { value["expect"]["status"] = "400" },
       ->(value) { value["expect"]["request"]["extra"] = true },
-      ->(value) { value["operation"].delete("currency") },
+      ->(value) { value["operation"].delete("input") },
       ->(value) { value["expect"]["jitter_bounds_ms"] = [[0, 101], [0, 200]] }
     ].each do |mutate|
       invalid = JSON.parse(JSON.generate(fixture))
