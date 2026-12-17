@@ -7,6 +7,7 @@ package ai.cekat.events.error;
 public final class ResponseDecodeException extends CekatException {
     private static final long serialVersionUID = 1L;
 
+    private final int statusCode;
     private final byte[] rawBody;
     private final int attempts;
 
@@ -19,18 +20,32 @@ public final class ResponseDecodeException extends CekatException {
      * @param cause decode or read failure, or {@code null}
      */
     public ResponseDecodeException(String message, byte[] rawBody, int attempts, Throwable cause) {
+        this(message, 200, rawBody, attempts, cause);
+    }
+
+    /**
+     * Creates a response decode exception for a 2xx status.
+     *
+     * @param message safe message
+     * @param statusCode the 2xx status of the response
+     * @param rawBody retained response bytes
+     * @param attempts attempts made
+     * @param cause decode or read failure, or {@code null}
+     */
+    public ResponseDecodeException(String message, int statusCode, byte[] rawBody, int attempts, Throwable cause) {
         super(message, cause);
+        this.statusCode = statusCode;
         this.rawBody = rawBody.clone();
         this.attempts = attempts;
     }
 
     /**
-     * Always 200.
+     * Returns the 2xx status of the response that could not be decoded.
      *
-     * @return 200
+     * @return the status code
      */
     public int statusCode() {
-        return 200;
+        return statusCode;
     }
 
     /**

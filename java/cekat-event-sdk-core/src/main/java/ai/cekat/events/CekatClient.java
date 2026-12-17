@@ -27,11 +27,13 @@ import java.util.OptionalLong;
  */
 public final class CekatClient {
     /** SDK version reported in the User-Agent header. */
-    public static final String VERSION = "0.4.0";
+    public static final String VERSION = "1.0.0";
 
     private final String accessToken;
     private final CekatClientOptions options;
     private final PayloadEncoder encoder;
+    private final Orders orders = new Orders(this);
+    private final Subscriptions subscriptions = new Subscriptions(this);
 
     /**
      * Creates a client with default options.
@@ -72,7 +74,7 @@ public final class CekatClient {
      * @throws InterruptedException when the calling thread is interrupted
      */
     public Acknowledgement userRegistration(Event event) throws InterruptedException {
-        return track("user_registration", true, event);
+        return track("user_registration", event);
     }
 
     /**
@@ -83,23 +85,7 @@ public final class CekatClient {
      * @throws InterruptedException when the calling thread is interrupted
      */
     public Acknowledgement userLogin(Event event) throws InterruptedException {
-        return track("user_login", true, event);
-    }
-
-    /**
-     * Submits the common order_created event.
-     *
-     * The finite {@code amount} and nonblank {@code currency} are sent as the {@code amount} and {@code currency}
-     * properties; the event's properties must not already contain either key.
-     *
-     * @param amount finite amount, for example a {@link java.math.BigDecimal}
-     * @param currency nonblank currency, not validated as a currency code
-     * @param event event
-     * @return acknowledgement
-     * @throws InterruptedException when the calling thread is interrupted
-     */
-    public Acknowledgement orderCreated(Number amount, String currency, Event event) throws InterruptedException {
-        return track("order_created", true, PayloadEncoder.withOrderPaidProperties(amount, currency, event));
+        return track("user_login", event);
     }
 
     /**
@@ -110,21 +96,7 @@ public final class CekatClient {
      * @throws InterruptedException when the calling thread is interrupted
      */
     public Acknowledgement formSubmitted(Event event) throws InterruptedException {
-        return track("form_submitted", true, event);
-    }
-
-    /**
-     * Submits the common order_paid event. The finite {@code amount} and nonblank {@code currency} are sent as the
-     * {@code amount} and {@code currency} properties; the event's properties must not already contain either key.
-     *
-     * @param amount finite amount, for example a {@link java.math.BigDecimal}
-     * @param currency nonblank currency, not validated as a currency code
-     * @param event event
-     * @return acknowledgement
-     * @throws InterruptedException when the calling thread is interrupted
-     */
-    public Acknowledgement orderPaid(Number amount, String currency, Event event) throws InterruptedException {
-        return track("order_paid", true, PayloadEncoder.withOrderPaidProperties(amount, currency, event));
+        return track("form_submitted", event);
     }
 
     /**
@@ -136,7 +108,29 @@ public final class CekatClient {
      * @throws InterruptedException when the calling thread is interrupted
      */
     public Acknowledgement customEvent(String eventKey, Event event) throws InterruptedException {
-        return track(eventKey, false, event);
+        return track(eventKey, event);
+    }
+
+    /**
+     * Order events (created, paid, canceled, refunded) with a typed contract that Cekat checks.
+     *
+     * @return the order events
+     */
+    public Orders orders() {
+        return orders;
+    }
+
+    /**
+     * Subscription events (started, changed, canceled) with a typed contract that Cekat checks.
+     *
+     * @return the subscription events
+     */
+    public Subscriptions subscriptions() {
+        return subscriptions;
+    }
+
+    Acknowledgement typed(String eventKey, Map<String, Object> fields, Event event, String... required) throws InterruptedException {
+        return track(eventKey, TypedFields.merge(TypedFields.require(eventKey, fields, required), event));
     }
 
     @Override
@@ -144,9 +138,9 @@ public final class CekatClient {
         return "CekatClient[baseUrl=" + options.baseUrl() + ", timeout=" + options.timeout() + ", retryCount=" + options.retryCount() + "]";
     }
 
-    private Acknowledgement track(String eventKey, boolean isCommon, Event event) throws InterruptedException {
-        // Encoded once so every retry sends the same event ID and timestamp.
-        byte[] body = encoder.encode(eventKey, isCommon, event, VisitorContext.currentVisitorId().orElse(null));
+    private Acknowledgement track(String eventKey, Event event) throws InterruptedException {
+        // Encoded once so every retry sends the same payload and timestamp.
+        byte[] body = encoder.encode(eventKey, event, VisitorContext.currentVisitorId().orElse(null));
         TransportRequest request = new TransportRequest(options.ingestUri(), Map.of(
                 "Authorization", "Bearer " + accessToken,
                 "Content-Type", "application/json",

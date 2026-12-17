@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ai.cekat.events.CekatClient;
 import ai.cekat.events.CekatClientOptions;
 import ai.cekat.events.Event;
+import ai.cekat.events.Order;
 import ai.cekat.events.VisitorContext;
 import ai.cekat.events.servlet.CekatServletRequest;
 import ai.cekat.events.transport.TransportResponse;
@@ -56,7 +57,7 @@ class CekatSpringMvcIntegrationTest {
             int start = body.indexOf("\"visitor_id\":\"");
             return start < 0 ? "<none>" : body.substring(start + 14, body.indexOf('"', start + 14));
         }).toList());
-        assertTrue(SENT.get(0).contains("\"properties\":{\"order_id\":\"ord-1\",\"amount\":125000,\"currency\":\"IDR\"}"), SENT.get(0));
+        assertTrue(SENT.get(0).contains("\"properties\":{\"order_id\":\"ord-1\",\"currency\":\"IDR\",\"amount\":125000}"), SENT.get(0));
     }
 
     @Test
@@ -94,8 +95,8 @@ class CekatSpringMvcIntegrationTest {
 
             @PostMapping("/orders")
             String create(@RequestParam(name = "explicit", required = false) String explicit) throws InterruptedException {
-                client.orderPaid(new BigDecimal("125000"), "IDR",
-                        Event.builder().email("buyer@example.test").visitorId(explicit).property("order_id", "ord-1").build());
+                client.orders().paid(Order.builder().orderId("ord-1").amount(new BigDecimal("125000")).currency("IDR").build(),
+                        Event.builder().email("buyer@example.test").visitorId(explicit).build());
                 return VisitorContext.currentVisitorId().orElse("<none>");
             }
 
