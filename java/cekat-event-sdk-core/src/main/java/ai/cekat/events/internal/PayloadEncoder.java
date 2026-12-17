@@ -12,7 +12,6 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.function.Supplier;
 
 /** Validates events and encodes the JSON request body. Not public API. */
@@ -26,64 +25,30 @@ public final class PayloadEncoder {
     private static final Instant MAX_OCCURRED_AT = Instant.parse("9999-12-31T23:59:59.999Z");
 
     private final Supplier<Instant> clock;
-    private final Supplier<String> idGenerator;
 
-    /** Creates an encoder using the system clock and random UUIDs. */
+    /** Creates an encoder using the system clock. */
     public PayloadEncoder() {
-        this(Instant::now, () -> UUID.randomUUID().toString());
+        this(Instant::now);
     }
 
     /**
-     * Creates an encoder with test seams.
+     * Creates an encoder with a test clock.
      *
      * @param clock call-time source
-     * @param idGenerator event ID source
      */
-    public PayloadEncoder(Supplier<Instant> clock, Supplier<String> idGenerator) {
+    public PayloadEncoder(Supplier<Instant> clock) {
         this.clock = clock;
-        this.idGenerator = idGenerator;
-    }
-
-    /**
-     * Returns a copy of {@code event} whose properties include the order_paid arguments.
-     *
-     * @param amount finite amount
-     * @param currency nonblank currency
-     * @param event event
-     * @return the merged event
-     */
-    public static Event withOrderPaidProperties(Number amount, String currency, Event event) {
-        if (amount == null || (amount instanceof Double value && !Double.isFinite(value))
-                || (amount instanceof Float value && !Float.isFinite(value))) {
-            throw new ValidationException("amount must be a finite number");
-        }
-        if (currency == null || currency.isBlank()) {
-            throw new ValidationException("currency must not be blank");
-        }
-        if (event == null) {
-            throw new ValidationException("event must not be null");
-        }
-        for (String reserved : List.of("amount", "currency")) {
-            if (event.properties().containsKey(reserved)) {
-                throw new ValidationException("properties must not contain \"" + reserved + "\"; pass it as the orderPaid argument");
-            }
-        }
-        Map<String, Object> properties = new LinkedHashMap<>(event.properties());
-        properties.put("amount", amount);
-        properties.put("currency", currency);
-        return event.toBuilder().properties(properties).build();
     }
 
     /**
      * Validates the event and encodes the request body.
      *
      * @param eventKey event key
-     * @param isCommon whether this is a common event
      * @param event event
      * @param ambientVisitorId visitor from the current scope, or {@code null}
      * @return UTF-8 JSON bytes
      */
-    public byte[] encode(String eventKey, boolean isCommon, Event event, String ambientVisitorId) {
+    public byte[] encode(String eventKey, Event event, String ambientVisitorId) {
         if (eventKey == null || eventKey.isBlank()) {
             throw new ValidationException("event key must not be blank");
         }
@@ -96,10 +61,7 @@ public final class PayloadEncoder {
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("event_key", text(eventKey, "event_key"));
-        String explicitEventId = trimToNull(event.eventId());
-        payload.put("event_id", explicitEventId != null ? text(explicitEventId, "event_id") : idGenerator.get());
         payload.put("occurred_at", occurredAt(event.occurredAt()));
-        payload.put("is_common", isCommon);
         putIfPresent(payload, "email", event.email());
         putIfPresent(payload, "phone_number", event.phoneNumber());
         putIfPresent(payload, "contact_name", event.contactName());

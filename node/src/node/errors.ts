@@ -1,3 +1,5 @@
+import type { Issue } from './types.js';
+
 export class ValidationError extends Error {
   override readonly name = 'ValidationError';
 
@@ -44,6 +46,26 @@ export class EventDefinitionNotFoundError extends Error {
   }
 }
 
+/** HTTP 422: the event breaks its contract. Nothing was stored; fix the data and send again. */
+export class ContractError extends Error {
+  readonly status = 422 as const;
+  declare readonly code?: string;
+  /** Every invalid property, in the order Cekat reported them. */
+  readonly errors: Issue[];
+  readonly rawBody: string;
+  readonly attempts: number;
+  readonly deliveryOutcomeUnknown = false as const;
+
+  constructor(message: string, errors: Issue[], options: ApiErrorOptions) {
+    super(message);
+    this.name = 'ContractError';
+    if (options.code !== undefined) this.code = options.code;
+    this.errors = errors;
+    this.rawBody = options.rawBody;
+    this.attempts = options.attempts;
+  }
+}
+
 export class ApiError extends Error {
   readonly status: number;
   declare readonly code?: string;
@@ -75,14 +97,16 @@ export class TransportError extends Error {
 }
 
 export class ResponseDecodeError extends Error {
-  readonly status = 200 as const;
+  /** The 2xx status of the response that could not be decoded. */
+  readonly status: number;
   readonly rawBody: string;
   readonly attempts: number;
   readonly deliveryOutcomeUnknown = false as const;
   declare readonly cause?: unknown;
 
-  constructor(message: string, rawBody: string, attempts: number, cause?: unknown) {
+  constructor(message: string, rawBody: string, attempts: number, cause?: unknown, status = 200) {
     super(message, cause === undefined ? undefined : { cause });
+    this.status = status;
     this.name = 'ResponseDecodeError';
     this.rawBody = rawBody;
     this.attempts = attempts;

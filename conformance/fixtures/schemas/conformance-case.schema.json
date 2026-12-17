@@ -3,22 +3,37 @@
   "$id": "https://schemas.cekat.ai/event-sdk/conformance/conformance-case.schema.json",
   "$defs": {
     "language": {
-      "enum": ["go", "node", "python", "php", "java", "dotnet", "ruby"]
+      "enum": [
+        "go",
+        "node",
+        "python",
+        "php",
+        "java",
+        "dotnet",
+        "ruby"
+      ]
     },
     "applicability": {
       "type": "object",
-      "required": ["requires_capabilities", "inapplicable_languages"],
+      "required": [
+        "requires_capabilities",
+        "inapplicable_languages"
+      ],
       "properties": {
         "requires_capabilities": {
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": {"const": "caller_cancellation"}
+          "items": {
+            "const": "caller_cancellation"
+          }
         },
         "inapplicable_languages": {
           "type": "array",
           "uniqueItems": true,
-          "items": {"$ref": "#/$defs/language"}
+          "items": {
+            "$ref": "#/$defs/language"
+          }
         }
       },
       "additionalProperties": false
@@ -26,125 +41,352 @@
     "client": {
       "type": "object",
       "properties": {
-        "timeout_ms": {"type": "integer", "minimum": 1},
-        "retry_count": {"type": "integer", "minimum": 0}
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "retry_count": {
+          "type": "integer",
+          "minimum": 0
+        }
       },
       "additionalProperties": false
     },
     "inbound": {
       "type": "object",
       "properties": {
-        "header_visitor_id": {"type": "string"},
-        "cookie_visitor_id": {"type": "string"},
-        "ambient_visitor_id": {"type": "string"}
+        "header_visitor_id": {
+          "type": "string"
+        },
+        "cookie_visitor_id": {
+          "type": "string"
+        },
+        "ambient_visitor_id": {
+          "type": "string"
+        }
       },
       "additionalProperties": false
     },
     "event": {
       "type": "object",
       "properties": {
-        "email": {"type": "string"},
-        "phone_number": {"type": "string"},
-        "contact_name": {"type": "string"},
-        "visitor_id": {"type": "string"},
-        "event_id": {"type": "string"},
-        "occurred_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?(Z|[+-][0-9]{2}:[0-9]{2})$"},
+        "email": {
+          "type": "string"
+        },
+        "phone_number": {
+          "type": "string"
+        },
+        "contact_name": {
+          "type": "string"
+        },
+        "visitor_id": {
+          "type": "string"
+        },
+        "occurred_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+        },
         "properties": {
           "type": "object",
-          "additionalProperties": {"$ref": "json-value.schema.json#/$defs/value"}
+          "additionalProperties": {
+            "$ref": "json-value.schema.json#/$defs/value"
+          }
         }
       },
       "additionalProperties": false
     },
     "operation": {
       "type": "object",
-      "required": ["name", "event"],
+      "required": [
+        "name",
+        "event"
+      ],
       "properties": {
         "name": {
-          "enum": ["user_registration", "user_login", "order_created", "order_paid", "custom_event"]
+          "enum": [
+            "user_registration",
+            "user_login",
+            "form_submitted",
+            "custom_event",
+            "order_created",
+            "order_paid",
+            "order_canceled",
+            "order_refunded",
+            "subscription_started",
+            "subscription_changed",
+            "subscription_canceled"
+          ]
         },
-        "event_key": {"type": "string"},
-        "amount": {"type": "number"},
-        "currency": {"type": "string"},
-        "event": {"$ref": "#/$defs/event"},
+        "event_key": {
+          "type": "string"
+        },
+        "input": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "json-value.schema.json#/$defs/value"
+          },
+          "description": "Typed input of an order or subscription operation, in wire (snake_case) keys. Runners map it to the language's typed input."
+        },
+        "event": {
+          "$ref": "#/$defs/event"
+        },
         "properties_recipe": {
-          "enum": ["nan", "positive_infinity", "negative_infinity", "unsafe_integer_high", "unsafe_integer_low", "cycle", "non_string_key", "runtime_object"]
+          "enum": [
+            "nan",
+            "positive_infinity",
+            "negative_infinity",
+            "unsafe_integer_high",
+            "unsafe_integer_low",
+            "cycle",
+            "non_string_key",
+            "runtime_object"
+          ]
         }
       },
       "additionalProperties": false,
       "not": {
-        "required": ["properties_recipe"],
+        "required": [
+          "properties_recipe"
+        ],
         "properties": {
-          "event": {"required": ["properties"]}
+          "event": {
+            "required": [
+              "properties"
+            ]
+          }
         }
       },
-      "if": {"properties": {"name": {"enum": ["order_created", "order_paid"]}}, "required": ["name"]},
-      "then": {"required": ["amount", "currency"]},
-      "else": {"not": {"anyOf": [{"required": ["amount"]}, {"required": ["currency"]}]}}
+      "if": {
+        "properties": {
+          "name": {
+            "enum": [
+              "order_created",
+              "order_paid",
+              "order_canceled",
+              "order_refunded",
+              "subscription_started",
+              "subscription_changed",
+              "subscription_canceled"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "then": {
+        "required": [
+          "input"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "input"
+          ]
+        }
+      }
     },
     "response_body_recipe": {
       "type": "object",
-      "required": ["unit", "minimum_utf8_bytes", "suffix"],
+      "required": [
+        "unit",
+        "minimum_utf8_bytes",
+        "suffix"
+      ],
       "properties": {
-        "unit": {"type": "string"},
-        "minimum_utf8_bytes": {"type": "integer", "minimum": 65537},
-        "suffix": {"type": "string"}
+        "unit": {
+          "type": "string"
+        },
+        "minimum_utf8_bytes": {
+          "type": "integer",
+          "minimum": 65537
+        },
+        "suffix": {
+          "type": "string"
+        }
       },
       "additionalProperties": false
     },
     "cancellation": {
       "type": "object",
-      "required": ["phase"],
+      "required": [
+        "phase"
+      ],
       "properties": {
-        "phase": {"enum": ["before_request", "during_request", "during_backoff"]}
+        "phase": {
+          "enum": [
+            "before_request",
+            "during_request",
+            "during_backoff"
+          ]
+        }
       },
       "additionalProperties": false
     },
     "acknowledgement": {
       "type": "object",
-      "required": ["success", "message", "event_key", "validated_properties"],
+      "required": [
+        "success",
+        "message",
+        "event_key",
+        "validated_properties"
+      ],
       "properties": {
-        "success": {"const": true},
-        "message": {"type": "string"},
-        "event_key": {"type": "string"},
-        "validated_properties": {"type": "array", "items": {"type": "string"}}
+        "success": {
+          "const": true
+        },
+        "message": {
+          "type": "string"
+        },
+        "event_key": {
+          "type": "string"
+        },
+        "validated_properties": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "event_id": {
+          "type": "string"
+        },
+        "duplicate": {
+          "type": "boolean"
+        },
+        "contract_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/issue"
+          }
+        }
       },
       "additionalProperties": false
     },
     "expected_request": {
       "type": "object",
-      "required": ["path", "authorization", "payload"],
+      "required": [
+        "path",
+        "authorization",
+        "payload"
+      ],
       "properties": {
-        "path": {"const": "/api/events/ingest"},
-        "authorization": {"const": "Bearer conformance-token"},
-        "payload": {"$ref": "event-payload.schema.json"}
+        "path": {
+          "const": "/api/v2/events/ingest"
+        },
+        "authorization": {
+          "const": "Bearer conformance-token"
+        },
+        "payload": {
+          "$ref": "event-payload.schema.json"
+        }
       },
       "additionalProperties": false
     },
     "expect": {
       "type": "object",
-      "required": ["result", "attempts"],
+      "required": [
+        "result",
+        "attempts"
+      ],
       "properties": {
         "result": {
-          "enum": ["acknowledgement", "validation_error", "authentication_error", "event_definition_not_found_error", "api_error", "transport_error", "response_decode_error", "caller_cancelled"]
+          "enum": [
+            "acknowledgement",
+            "validation_error",
+            "authentication_error",
+            "event_definition_not_found_error",
+            "contract_error",
+            "api_error",
+            "transport_error",
+            "response_decode_error",
+            "caller_cancelled"
+          ]
         },
-        "attempts": {"type": "integer", "minimum": 0},
-        "delivery_outcome_unknown": {"type": "boolean"},
-        "acknowledgement": {"$ref": "#/$defs/acknowledgement"},
-        "status": {"type": "integer"},
-        "error_message": {"type": "string", "minLength": 1},
-        "server_error": {"type": "string"},
-        "server_code": {"type": "string"},
-        "retained_body_bytes": {"type": "integer", "minimum": 0, "maximum": 65536},
-        "observed_body_bytes": {"type": "integer", "minimum": 0},
-        "body_truncated": {"type": "boolean"},
-        "request": {"$ref": "#/$defs/expected_request"},
-        "minimum_retry_delays_ms": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}},
+        "attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "delivery_outcome_unknown": {
+          "type": "boolean"
+        },
+        "acknowledgement": {
+          "$ref": "#/$defs/acknowledgement"
+        },
+        "status": {
+          "type": "integer"
+        },
+        "error_message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "server_error": {
+          "type": "string"
+        },
+        "server_code": {
+          "type": "string"
+        },
+        "contract_errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/issue"
+          }
+        },
+        "retained_body_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536
+        },
+        "observed_body_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "body_truncated": {
+          "type": "boolean"
+        },
+        "request": {
+          "$ref": "#/$defs/expected_request"
+        },
+        "minimum_retry_delays_ms": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
         "jitter_bounds_ms": {
           "type": "array",
           "prefixItems": [
-            {"type": "array", "prefixItems": [{"const": 0}, {"const": 100}], "items": false},
-            {"type": "array", "prefixItems": [{"const": 0}, {"const": 200}], "items": false}
+            {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "const": 0
+                },
+                {
+                  "const": 100
+                }
+              ],
+              "items": false
+            },
+            {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "const": 0
+                },
+                {
+                  "const": 200
+                }
+              ],
+              "items": false
+            }
           ],
           "items": false
         }
@@ -155,42 +397,148 @@
           "if": {
             "properties": {
               "result": {
-                "enum": ["authentication_error", "event_definition_not_found_error", "api_error"]
+                "enum": [
+                  "authentication_error",
+                  "event_definition_not_found_error",
+                  "api_error",
+                  "contract_error"
+                ]
               }
             },
-            "required": ["result"]
+            "required": [
+              "result"
+            ]
           },
-          "then": {"required": ["error_message"]}
+          "then": {
+            "required": [
+              "error_message"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "result": {
+                "const": "contract_error"
+              }
+            },
+            "required": [
+              "result"
+            ]
+          },
+          "then": {
+            "required": [
+              "contract_errors"
+            ]
+          }
         }
       ]
+    },
+    "issue": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "property": {
+          "type": "string"
+        },
+        "expected": {
+          "type": "string"
+        },
+        "received": {
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
     }
   },
   "type": "object",
-  "required": ["schema_version", "id", "description", "kind", "operation", "expect"],
+  "required": [
+    "schema_version",
+    "id",
+    "description",
+    "kind",
+    "operation",
+    "expect"
+  ],
   "properties": {
-    "schema_version": {"const": 1},
-    "id": {"type": "string"},
-    "description": {"type": "string", "minLength": 1},
-    "kind": {"enum": ["request", "validation", "success", "error", "retry", "cancellation"]},
-    "applicability": {"$ref": "#/$defs/applicability"},
-    "client": {"$ref": "#/$defs/client"},
-    "inbound": {"$ref": "#/$defs/inbound"},
-    "operation": {"$ref": "#/$defs/operation"},
+    "schema_version": {
+      "const": 2
+    },
+    "id": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "enum": [
+        "request",
+        "validation",
+        "success",
+        "error",
+        "retry",
+        "cancellation"
+      ]
+    },
+    "applicability": {
+      "$ref": "#/$defs/applicability"
+    },
+    "client": {
+      "$ref": "#/$defs/client"
+    },
+    "inbound": {
+      "$ref": "#/$defs/inbound"
+    },
+    "operation": {
+      "$ref": "#/$defs/operation"
+    },
     "responses": {
       "type": "array",
-      "items": {"$ref": "mock-response-queue.schema.json#/$defs/response"}
+      "items": {
+        "$ref": "mock-response-queue.schema.json#/$defs/response"
+      }
     },
-    "response_body_recipe": {"$ref": "#/$defs/response_body_recipe"},
-    "cancellation": {"$ref": "#/$defs/cancellation"},
-    "expect": {"$ref": "#/$defs/expect"}
+    "response_body_recipe": {
+      "$ref": "#/$defs/response_body_recipe"
+    },
+    "cancellation": {
+      "$ref": "#/$defs/cancellation"
+    },
+    "expect": {
+      "$ref": "#/$defs/expect"
+    }
   },
   "additionalProperties": false,
   "allOf": [
     {
-      "if": {"required": ["response_body_recipe"]},
+      "if": {
+        "required": [
+          "response_body_recipe"
+        ]
+      },
       "then": {
         "properties": {
-          "expect": {"required": ["retained_body_bytes", "observed_body_bytes", "body_truncated"]}
+          "expect": {
+            "required": [
+              "retained_body_bytes",
+              "observed_body_bytes",
+              "body_truncated"
+            ]
+          }
         }
       }
     }

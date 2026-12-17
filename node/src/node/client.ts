@@ -1,11 +1,12 @@
 import { deliver, type DeliveryConfig, type DeliveryDependencies } from './delivery.js';
 import { ValidationError } from './errors.js';
 import type { Acknowledgement, CallOptions, ClientOptions, EventInput, FetchLike } from './types.js';
-import { buildPayload, validateAccessToken, withOrderPaidProperties } from './validation.js';
+import { Orders, Subscriptions, withTypedFields } from './orders.js';
+import { buildPayload, validateAccessToken } from './validation.js';
 import { currentVisitorId } from './visitor-context.js';
 
 const DEFAULT_ORIGIN = 'https://t.cekat.ai';
-const INGEST_PATH = '/api/events/ingest';
+const INGEST_PATH = '/api/v2/events/ingest';
 const DEFAULT_TIMEOUT_MS = 3_000;
 const DEFAULT_RETRY_COUNT = 2;
 
@@ -33,39 +34,33 @@ export class Client {
     clientOptions.set(this, normalizeOptions(this.#accessToken, options));
   }
 
+  /** Order events: created, paid, canceled and refunded, with a typed contract Cekat checks. */
+  readonly orders: Orders = new Orders((eventKey, fields, event, options) => this.track(eventKey, withTypedFields(fields, event), options));
+
+  /** Subscription events: started, changed and canceled, with a typed contract Cekat checks. */
+  readonly subscriptions: Subscriptions = new Subscriptions((eventKey, fields, event, options) => this.track(eventKey, withTypedFields(fields, event), options));
+
   userRegistration(event: EventInput, options?: CallOptions): Promise<Acknowledgement> {
-    return this.track('user_registration', true, event, options);
+    return this.track('user_registration', event, options);
   }
 
   userLogin(event: EventInput, options?: CallOptions): Promise<Acknowledgement> {
-    return this.track('user_login', true, event, options);
-  }
-
-  orderCreated(amount: number, currency: string, event: EventInput, options?: CallOptions): Promise<Acknowledgement> {
-    return this.track('order_created', true, withOrderPaidProperties(amount, currency, event), options);
+    return this.track('user_login', event, options);
   }
 
   formSubmitted(event: EventInput, options?: CallOptions): Promise<Acknowledgement> {
-    return this.track('form_submitted', true, event, options);
+    return this.track('form_submitted', event, options);
   }
 
-  /**
-   * Submits the common order_paid event. The required `amount` (a finite number) and
-   * `currency` (a nonblank string) are sent as the `amount` and `currency` properties;
-   * `event.properties` must not already contain either key.
-   */
-  async orderPaid(amount: number, currency: string, event: EventInput, options?: CallOptions): Promise<Acknowledgement> {
-    return this.track('order_paid', true, withOrderPaidProperties(amount, currency, event), options);
-  }
-
+  /** Submits an event of a definition created in Cekat. For orders use `orders` and `subscriptions`. */
   customEvent(eventKey: string, event: EventInput, options?: CallOptions): Promise<Acknowledgement> {
-    return this.track(eventKey, false, event, options);
+    return this.track(eventKey, event, options);
   }
 
   // Async so validation failures reject the returned promise instead of throwing
   // synchronously; the visitor scope is still read before the first await.
-  private async track(eventKey: string, isCommon: boolean, event: EventInput, options: CallOptions | undefined): Promise<Acknowledgement> {
-    const payload = buildPayload(eventKey, isCommon, event, currentVisitorId());
+  private async track(eventKey: string, event: EventInput, options: CallOptions | undefined): Promise<Acknowledgement> {
+    const payload = buildPayload(eventKey, event, currentVisitorId());
     const configured = clientOptions.get(this);
     if (configured === undefined) throw new Error('client delivery configuration is unavailable');
     return deliver(configured.delivery, payload, options ?? {}, configured.dependencies);

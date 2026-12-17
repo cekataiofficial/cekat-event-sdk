@@ -1,17 +1,17 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "success-malformed-json",
   "description": "An invalid JSON 200 response is a decode error.",
   "kind": "success",
   "operation": {
     "name": "order_paid",
-    "amount": 125.75,
-    "currency": "IDR",
+    "input": {
+      "order_id": "ord-paid",
+      "amount": 125.75,
+      "currency": "IDR"
+    },
     "event": {
-      "email": "buyer@example.com",
-      "properties": {
-        "order_id": "ord-paid"
-      }
+      "email": "buyer@example.com"
     }
   },
   "responses": [
@@ -26,11 +26,10 @@
     "delivery_outcome_unknown": false,
     "retained_body_bytes": 9,
     "request": {
-      "path": "/api/events/ingest",
+      "path": "/api/v2/events/ingest",
       "authorization": "Bearer conformance-token",
       "payload": {
         "event_key": "order_paid",
-        "is_common": true,
         "email": "buyer@example.com",
         "properties": {
           "order_id": "ord-paid",

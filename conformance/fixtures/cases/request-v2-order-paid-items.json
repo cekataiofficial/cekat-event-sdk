@@ -1,0 +1,78 @@
+{
+  "schema_version": 2,
+  "id": "request-v2-order-paid-items",
+  "description": "order_paid sends typed order fields and product lines in properties, next to caller extras.",
+  "kind": "request",
+  "operation": {
+    "name": "order_paid",
+    "input": {
+      "order_id": "INV-10977",
+      "amount": 2235000,
+      "currency": "IDR",
+      "purchase_type": "one_time",
+      "sales_channel": "website",
+      "payment_method": "qris",
+      "discount_amount": 100000,
+      "shipping_amount": 15000,
+      "items": [
+        {
+          "product_id": "SKU-01",
+          "name": "Kelas Bisnis Online",
+          "quantity": 1,
+          "price": 1110000
+        },
+        {
+          "product_id": "SKU-07",
+          "name": "Template Pack",
+          "variant": "Pro",
+          "quantity": 2,
+          "price": 605000
+        }
+      ]
+    },
+    "event": {
+      "email": "buyer@example.com",
+      "properties": {
+        "outlet": "Jakarta"
+      }
+    }
+  },
+  "expect": {
+    "result": "acknowledgement",
+    "attempts": 1,
+    "request": {
+      "path": "/api/v2/events/ingest",
+      "authorization": "Bearer conformance-token",
+      "payload": {
+        "event_key": "order_paid",
+        "email": "buyer@example.com",
+        "properties": {
+          "outlet": "Jakarta",
+          "order_id": "INV-10977",
+          "amount": 2235000,
+          "currency": "IDR",
+          "purchase_type": "one_time",
+          "sales_channel": "website",
+          "payment_method": "qris",
+          "discount_amount": 100000,
+          "shipping_amount": 15000,
+          "items": [
+            {
+              "product_id": "SKU-01",
+              "name": "Kelas Bisnis Online",
+              "quantity": 1,
+              "price": 1110000
+            },
+            {
+              "product_id": "SKU-07",
+              "name": "Template Pack",
+              "variant": "Pro",
+              "quantity": 2,
+              "price": 605000
+            }
+          ]
+        }
+      }
+    }
+  }
+}

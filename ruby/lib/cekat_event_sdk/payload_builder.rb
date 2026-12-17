@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "json"
-require "securerandom"
 
 module CekatEventSdk
   # Validates event input and builds the JSON request body.
@@ -9,29 +8,13 @@ module CekatEventSdk
   class PayloadBuilder
     MAX_SAFE_INTEGER = 9_007_199_254_740_991
     MAX_DEPTH = 256
-    STRING_FIELDS = %i[email phone_number contact_name visitor_id event_id].freeze
+    STRING_FIELDS = %i[email phone_number contact_name visitor_id].freeze
 
-    def initialize(clock: -> { Time.now }, id_generator: -> { SecureRandom.uuid })
+    def initialize(clock: -> { Time.now })
       @clock = clock
-      @id_generator = id_generator
     end
 
-    # Returns a copy of event whose properties include the required order_paid arguments.
-    def self.with_order_paid_properties(amount, currency, event)
-      raise ValidationError, "amount must be a finite number" unless amount.is_a?(Numeric) && amount.real? && (amount.is_a?(Integer) || amount.to_f.finite?)
-      raise ValidationError, "currency must not be blank" unless currency.is_a?(String) && !currency.strip.empty?
-      return event unless event.is_a?(EventInput) && (event.properties.nil? || event.properties.is_a?(Hash))
-
-      properties = event.properties || {}
-      %w[amount currency].each do |reserved|
-        if properties.key?(reserved) || properties.key?(reserved.to_sym)
-          raise ValidationError, "properties must not contain #{reserved.inspect}; pass it as the order_paid argument"
-        end
-      end
-      event.with(properties: properties.merge("amount" => amount, "currency" => currency))
-    end
-
-    def build(event_key, is_common, event, ambient_visitor_id)
+    def build(event_key, event, ambient_visitor_id)
       raise ValidationError, "event key must not be blank" unless event_key.is_a?(String) && !event_key.strip.empty?
       raise ValidationError, "event must be a CekatEventSdk::EventInput" unless event.is_a?(EventInput)
 
@@ -43,9 +26,7 @@ module CekatEventSdk
 
       payload = {
         "event_key" => utf8(event_key, "event_key"),
-        "event_id" => VisitorIdResolver.normalize(event.event_id) || @id_generator.call,
-        "occurred_at" => occurred_at(event.occurred_at),
-        "is_common" => is_common
+        "occurred_at" => occurred_at(event.occurred_at)
       }
       payload["email"] = utf8(event.email, "email") unless event.email.nil?
       payload["phone_number"] = utf8(event.phone_number, "phone_number") unless event.phone_number.nil?

@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "id": "request-v2-subscription-started-trial",
+  "description": "subscription_started records a free trial.",
+  "kind": "request",
+  "operation": {
+    "name": "subscription_started",
+    "input": {
+      "subscription_id": "SUB-3400",
+      "plan_id": "pro-monthly",
+      "plan": "Pro Monthly",
+      "is_trial": true,
+      "trial_ends_at": "2026-12-30T10:00:00+07:00",
+      "amount": 2220000,
+      "currency": "IDR",
+      "billing_interval": "month"
+    },
+    "event": {
+      "email": "buyer@example.com"
+    }
+  },
+  "expect": {
+    "result": "acknowledgement",
+    "attempts": 1,
+    "request": {
+      "path": "/api/v2/events/ingest",
+      "authorization": "Bearer conformance-token",
+      "payload": {
+        "event_key": "subscription_started",
+        "email": "buyer@example.com",
+        "properties": {
+          "subscription_id": "SUB-3400",
+          "plan_id": "pro-monthly",
+          "plan": "Pro Monthly",
+          "is_trial": true,
+          "trial_ends_at": "2026-12-30T03:00:00.000Z",
+          "amount": 2220000,
+          "currency": "IDR",
+          "billing_interval": "month"
+        }
+      }
+    }
+  }
+}

@@ -12,15 +12,13 @@ import java.util.Map;
  * {@code Short}, {@code Integer}, {@code Long}, {@code Float}, {@code Double}, {@code BigInteger}, {@code BigDecimal}),
  * {@link java.util.List}s, and {@link Map}s with {@link String} keys. Integers must be within ±(2^53−1).
  *
- * <p>{@code eventId} lets Cekat deduplicate deliveries; when blank the SDK generates a random UUID and reuses it for
- * every retry. {@code occurredAt} defaults to the time of the call.
+ * <p>{@code occurredAt} defaults to the time of the call. Cekat assigns the event ID.
  *
  * @param email contact email; transmitted unchanged
  * @param phoneNumber contact phone number; transmitted unchanged
  * @param contactName optional display name
  * @param visitorId explicit visitor ID; a nonblank value takes precedence over the request scope
  * @param properties event properties; never {@code null}
- * @param eventId optional caller event ID used for deduplication
  * @param occurredAt optional time the event happened
  */
 public record Event(
@@ -29,7 +27,6 @@ public record Event(
         String contactName,
         String visitorId,
         Map<String, Object> properties,
-        String eventId,
         Instant occurredAt) {
 
     /** Copies {@code properties} (shallowly) into an unmodifiable map; {@code null} becomes empty. */
@@ -53,7 +50,7 @@ public record Event(
      */
     public Builder toBuilder() {
         return new Builder().email(email).phoneNumber(phoneNumber).contactName(contactName).visitorId(visitorId)
-                .properties(properties).eventId(eventId).occurredAt(occurredAt);
+                .properties(properties).occurredAt(occurredAt);
     }
 
     /** Builds {@link Event} values. */
@@ -63,7 +60,6 @@ public record Event(
         private String contactName;
         private String visitorId;
         private Map<String, Object> properties = Map.of();
-        private String eventId;
         private Instant occurredAt;
 
         private Builder() {
@@ -138,16 +134,6 @@ public record Event(
             return this;
         }
 
-        /**
-         * Sets the caller event ID used for deduplication.
-         *
-         * @param value event ID
-         * @return this builder
-         */
-        public Builder eventId(String value) {
-            this.eventId = value;
-            return this;
-        }
 
         /**
          * Sets when the event happened.
@@ -166,7 +152,7 @@ public record Event(
          * @return the event
          */
         public Event build() {
-            return new Event(email, phoneNumber, contactName, visitorId, properties, eventId, occurredAt);
+            return new Event(email, phoneNumber, contactName, visitorId, properties, occurredAt);
         }
     }
 }

@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "request-trims-visitor",
   "description": "Visitor whitespace is trimmed before transmission.",
   "kind": "request",
@@ -16,11 +16,10 @@
     "result": "acknowledgement",
     "attempts": 1,
     "request": {
-      "path": "/api/events/ingest",
+      "path": "/api/v2/events/ingest",
       "authorization": "Bearer conformance-token",
       "payload": {
         "event_key": "user_login",
-        "is_common": true,
         "email": "trim@example.com",
         "visitor_id": "visitor-trimmed"
       }

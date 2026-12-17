@@ -6,15 +6,19 @@ export interface EventInput {
   phoneNumber?: string;
   contactName?: string;
   visitorId?: string;
-  /**
-   * Identifies this event so the server can deduplicate deliveries. When blank, the SDK
-   * generates a random UUID for the call and reuses it for every retry. Supply a stable ID
-   * (for example an order or webhook ID) when the same business event may be sent twice.
-   */
-  eventId?: string;
   /** When the event happened. Defaults to the time of the call; sent as UTC milliseconds. */
   occurredAt?: Date;
   properties?: Record<string, JsonValue>;
+}
+
+/** A remark about one property: a contract violation (in a ContractError) or a warning. */
+export interface Issue {
+  code: string;
+  property?: string;
+  expected?: string;
+  received?: string;
+  hint?: string;
+  message: string;
 }
 
 export interface Acknowledgement {
@@ -22,6 +26,14 @@ export interface Acknowledgement {
   message: string;
   eventKey: string;
   validatedProperties: string[];
+  /** The event ID Cekat assigned; derived from the order, refund or subscription ID for typed events. */
+  eventId?: string;
+  /** True when Cekat already had this event and did not store it again. Still a success. */
+  duplicate: boolean;
+  /** The contract version the event was checked against, for order and subscription events. */
+  contractVersion?: number;
+  /** Remarks that did not reject the event, such as a missing recommended property. */
+  warnings: Issue[];
   rawBody: string;
 }
 
@@ -41,9 +53,7 @@ export interface CallOptions {
 /** Internal representation sent to the ingest endpoint. */
 export interface WirePayload {
   event_key: string;
-  event_id: string;
   occurred_at: string;
-  is_common: boolean;
   email?: string;
   phone_number?: string;
   contact_name?: string;

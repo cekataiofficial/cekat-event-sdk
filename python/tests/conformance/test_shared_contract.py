@@ -32,9 +32,14 @@ from cekat_event_sdk import (
     AuthenticationError,
     CekatError,
     Client,
+    ContractError,
     Event,
     EventDefinitionNotFoundError,
+    Issue,
+    Item,
+    Order,
     ResponseDecodeError,
+    Subscription,
     TransportError,
     ValidationError,
     visitor_from_request,
@@ -49,13 +54,14 @@ REQUIRED_ENV = (
     "CEKAT_CONFORMANCE_ACCESS_TOKEN",
     "CEKAT_CONFORMANCE_FIXTURES",
 )
-EVENT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+DATE_INPUTS = frozenset({"payment_due_at", "period_start", "period_end", "trial_ends_at", "ends_at"})
 OCCURRED_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
 USER_AGENT = re.compile(r"cekat-event-sdk-python/\d+\.\d+\.\d+\S*( .+)?")
 ERROR_TYPES: dict[str, type[CekatError]] = {
     "validation_error": ValidationError,
     "authentication_error": AuthenticationError,
     "event_definition_not_found_error": EventDefinitionNotFoundError,
+    "contract_error": ContractError,
     "api_error": ApiError,
     "transport_error": TransportError,
     "response_decode_error": ResponseDecodeError,
@@ -160,7 +166,6 @@ class Case:
             contact_name=source.get("contact_name"),
             visitor_id=source.get("visitor_id"),
             properties=properties,
-            event_id=source.get("event_id"),
             occurred_at=datetime.fromisoformat(occurred_at.replace("Z", "+00:00")) if occurred_at else None,
         )
 
@@ -193,9 +198,14 @@ class Case:
         name = operation["name"]
         if name == "custom_event":
             return client.custom_event(operation["event_key"], event)
-        if name in ("order_created", "order_paid"):
-            return getattr(client, name)(operation["amount"], operation["currency"], event)
-        if name in ("user_registration", "user_login"):
+        if name.startswith("order_"):
+            return getattr(client.orders, name.removeprefix("order_"))(_order(operation["input"]), event)
+        if name.startswith("subscription_"):
+            namespace = client.subscriptions
+            return getattr(namespace, name.removeprefix("subscription_"))(
+                Subscription(**_dates(operation["input"])), event
+            )
+        if name in ("user_registration", "user_login", "form_submitted"):
             return getattr(client, name)(event)
         raise AssertionError(f"{self.id}: unknown operation {name}")
 
@@ -327,6 +337,12 @@ class Case:
                     ack["event_key"],
                     ack["validated_properties"],
                 ), self.id
+                assert (result.event_id, result.duplicate, result.contract_version) == (
+                    ack.get("event_id"),
+                    ack.get("duplicate", False),
+                    ack.get("contract_version"),
+                ), self.id
+                assert result.warnings == _issues(ack.get("warnings", [])), self.id
         else:
             expected_type = ERROR_TYPES[expect["result"]]
             assert type(error) is expected_type, (
@@ -346,6 +362,9 @@ class Case:
                 assert error.message == expect["server_error"], self.id
             if "server_code" in expect:
                 assert getattr(error, "code", None) == expect["server_code"], self.id
+            if "contract_errors" in expect:
+                assert isinstance(error, ContractError), self.id
+                assert error.errors == _issues(expect["contract_errors"]), self.id
             if "retained_body_bytes" in expect:
                 raw_body: bytes = getattr(error, "raw_body")  # noqa: B009
                 assert len(raw_body) == expect["retained_body_bytes"], self.id
@@ -389,19 +408,16 @@ class Case:
             assert entry["headers"].get("authorization") == [expected_request["authorization"]], self.id
             assert entry["headers"].get("content-type") == ["application/json"], self.id
             actual = json.loads(entry["body"])
-            for field in ("event_id", "occurred_at"):
+            assert "event_id" not in actual, f"{self.id}: event_id sent"
+            assert "is_common" not in actual, f"{self.id}: is_common sent"
+            for field in ("occurred_at",):
                 if field in expected_request["payload"]:
                     continue
                 value = actual.pop(field)
                 assert isinstance(value, str), f"{self.id}: {field}"
-                if field == "event_id":
-                    assert EVENT_ID.fullmatch(value), f"{self.id}: event_id {value}"
-                else:
-                    assert OCCURRED_AT.fullmatch(value), f"{self.id}: occurred_at {value}"
-                    moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
-                    assert started - timedelta(seconds=1) <= moment <= finished + timedelta(seconds=1), (
-                        self.id
-                    )
+                assert OCCURRED_AT.fullmatch(value), f"{self.id}: occurred_at {value}"
+                moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                assert started - timedelta(seconds=1) <= moment <= finished + timedelta(seconds=1), self.id
                 assert generated.setdefault(field, value) == value, f"{self.id}: {field} not reused"
             assert _canonical(actual) == _canonical(expected_request["payload"]), (
                 f"{self.id}: payload {actual}"
@@ -475,6 +491,27 @@ def _fixtures(directory: Path, schema: Draft202012Validator) -> Iterator[dict[st
         yield fixture
 
 
+def _dates(values: dict[str, Any]) -> dict[str, Any]:
+    """Convert a fixture's date-time inputs to aware datetimes."""
+    return {
+        key: datetime.fromisoformat(value.replace("Z", "+00:00")) if key in DATE_INPUTS else value
+        for key, value in values.items()
+    }
+
+
+def _order(values: dict[str, Any]) -> Order:
+    # The constructor requires order_id; a fixture that omits it is sent blank, which the SDK
+    # rejects as missing exactly like an absent value.
+    fields = {"order_id": "", **_dates(values)}
+    if "items" in fields:
+        fields["items"] = [Item(**item) for item in fields["items"]]
+    return Order(**fields)
+
+
+def _issues(values: list[dict[str, Any]]) -> tuple[Issue, ...]:
+    return tuple(Issue(**value) for value in values)
+
+
 def test_schemas_reject_malformed_fixtures() -> None:
     directory = Path(__file__).parents[3] / "conformance" / "fixtures"
     schema = _schemas(directory / "schemas")["conformance-case"]
@@ -484,7 +521,7 @@ def test_schemas_reject_malformed_fixtures() -> None:
         lambda value: value["responses"][0].__setitem__("headers", 1),
         lambda value: value["expect"].__setitem__("status", "400"),
         lambda value: value["expect"]["request"].__setitem__("extra", True),
-        lambda value: value["operation"].pop("currency"),
+        lambda value: value["operation"].pop("input"),
         lambda value: value["expect"].__setitem__("jitter_bounds_ms", [[0, 101], [0, 200]]),
     ]
     for mutate in mutations:

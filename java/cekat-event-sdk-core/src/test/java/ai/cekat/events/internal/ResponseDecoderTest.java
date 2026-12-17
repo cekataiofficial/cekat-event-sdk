@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ai.cekat.events.Acknowledgement;
 import ai.cekat.events.error.ApiException;
 import ai.cekat.events.error.AuthenticationException;
+import ai.cekat.events.error.ContractException;
 import ai.cekat.events.error.EventDefinitionNotFoundException;
 import ai.cekat.events.error.ResponseDecodeException;
 import ai.cekat.events.support.FakeTransport;
@@ -72,7 +73,7 @@ class ResponseDecoderTest {
     void mapsStructuredErrorsToTypedExceptions() {
         String body = "{\"success\":false,\"error\":\"defined server error\",\"code\":\"fixture_code\"}";
         Map<Integer, Class<?>> types = Map.of(400, ApiException.class, 401, AuthenticationException.class,
-                404, EventDefinitionNotFoundException.class, 422, ApiException.class);
+                404, EventDefinitionNotFoundException.class, 422, ContractException.class);
         types.forEach((status, type) -> {
             ApiException error = assertThrows(ApiException.class, () -> ResponseDecoder.decode(FakeTransport.response(status, body), 3));
             assertEquals(type, error.getClass());

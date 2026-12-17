@@ -26,26 +26,60 @@ import { Client } from '@cekatai/event-sdk';
 const cekat = new Client(process.env.CEKAT_ACCESS_TOKEN!);
 ```
 
-`Client` accepts a token only plus optional `{ baseURL, timeoutMs, retryCount, fetch }` options. `baseURL` must be an absolute HTTP(S) origin without credentials, path, query, or fragment. The default is `https://t.cekat.ai`; each operation posts only to `/api/events/ingest` and identifies itself with `User-Agent: cekat-event-sdk-node/<version> <runtime>/<version>`, where the runtime is `node` or `bun`. The default timeout is 3 seconds per attempt and the default retry count is two after the initial request. Pass `{ signal }` to any event call to cancel without retrying.
+`Client` accepts a token only plus optional `{ baseURL, timeoutMs, retryCount, fetch }` options. `baseURL` must be an absolute HTTP(S) origin without credentials, path, query, or fragment. The default is `https://t.cekat.ai`; each operation posts only to `/api/v2/events/ingest` and identifies itself with `User-Agent: cekat-event-sdk-node/<version> <runtime>/<version>`, where the runtime is `node` or `bun`. The default timeout is 3 seconds per attempt and the default retry count is two after the initial request. Pass `{ signal }` to any event call to cancel without retrying.
 
 ```ts
 await cekat.userRegistration({ email: 'person@example.test' });
 await cekat.userLogin({ phoneNumber: '+15551234567', visitorId: 'browser-visitor' });
-await cekat.orderCreated(125000, 'IDR', { email: 'person@example.test', properties: { order_id: 'o-1' } });
 await cekat.formSubmitted({ email: 'person@example.test', properties: { form_id: 'contact' } });
-await cekat.orderPaid(125000, 'IDR', { email: 'person@example.test', properties: { order_id: 'o-1' } });
 await cekat.customEvent('wishlist_updated', { email: 'person@example.test', contactName: 'Ada' });
 ```
 
-`formSubmitted(event)` sends the common `form_submitted` event (`is_common: true`). `orderCreated(amount, currency, event)` and `orderPaid(amount, currency, event)` require a finite `amount` and a nonblank `currency`, sent as the `amount` and `currency` properties; do not also put those keys in `event.properties`. They differ only in their event key.
+`customEvent(eventKey, event)` sends an event of a definition you created in Cekat.
+
+### Orders and subscriptions
+
+Order and subscription events have a typed contract that Cekat checks. Send one event per real-world fact:
+
+| Situation | Call |
+| --- | --- |
+| Order placed, paid later (transfer, VA, COD) | `orders.created`, then `orders.paid` |
+| Order paid at checkout | `orders.paid` |
+| Unpaid order expires or is cancelled | `orders.canceled` |
+| Full or partial refund | `orders.refunded` (one per refund, with its own `refundId`) |
+| Subscription paid at signup | `orders.paid` with `purchaseType: PurchaseType.subscriptionNew`, `subscriptionId`, `billingInterval` |
+| Renewal charge | `orders.paid` with `PurchaseType.subscriptionRenewal` and a new `orderId` |
+| Free trial starts (nothing paid) | `subscriptions.started` with `isTrial: true` |
+| Plan upgrade or downgrade | `subscriptions.changed`; a proration charge is `orders.paid` with `PurchaseType.subscriptionChange` |
+| Subscription cancelled | `subscriptions.canceled` (`endsAt` for cancel at period end) |
+| Credit top-up | `orders.paid` with `PurchaseType.topUp`; credits as `items[].quantity` |
+| Free order (100% coupon) | `orders.paid` with `amount: 0` |
+
+```ts
+import { Client, PaymentMethod, PurchaseType, SalesChannel } from '@cekatai/event-sdk';
+
+const ack = await cekat.orders.paid({
+  orderId: 'INV-10977', amount: 2235000, currency: 'IDR',
+  purchaseType: PurchaseType.oneTime, salesChannel: SalesChannel.website, paymentMethod: PaymentMethod.qris,
+  discountAmount: 100000, shippingAmount: 15000,
+  items: [
+    { productId: 'SKU-01', name: 'Kelas Bisnis Online', quantity: 1, price: 1110000 },
+    { productId: 'SKU-07', name: 'Template Pack', variant: 'Pro', quantity: 2, price: 605000 },
+  ],
+}, { email: 'maya.p@example.com', occurredAt: paidAt, properties: { outlet_name: 'Jakarta' } });
+
+await cekat.subscriptions.started({ subscriptionId: 'SUB-3400', planId: 'pro-monthly', isTrial: true, trialEndsAt }, { email: 'maya.p@example.com' });
+```
+
+Amounts are numbers in major units (`150000` for Rp150.000, `12.5` for $12.50). `amount` is required on `orders.created`, `orders.paid` and `orders.refunded`, so `0` records a free order rather than a forgotten amount. The SDK checks only that required fields are present (`orderId`, `amount` and `currency`; `refundId` on refunds; `subscriptionId` and `plan` or `planId` on subscription starts and changes) and that values have the right JavaScript type. Cekat checks everything else and rejects with a `ContractError` listing every invalid property. The enum constants (`PurchaseType`, `SalesChannel`, `PaymentMethod`, `BillingInterval`) are provided, but any string is accepted. `event.properties` must not repeat a typed field; your own extra properties are stored as sent.
+
+Cekat derives the event ID of these events from `orderId`, `refundId` or `subscriptionId`, so sending the same order twice, or a retry after a lost response, resolves with `ack.duplicate === true` and is stored once. `ack.eventId` is that ID; `ack.warnings` lists remarks such as a missing recommended field.
+
+### Identity and timestamps
 
 A nonblank explicit `visitorId` takes precedence over request context; a blank explicit value falls back to context. Email and phone are retained as submitted but at least one must be nonblank. Event properties are JSON values only (finite safe numbers, arrays, and plain objects); convert values such as `Date` to strings first.
 
-Every event carries an `event_id` and an `occurred_at` timestamp. When `eventId` is blank the SDK generates a random UUID, and when `occurredAt` (a `Date`) is omitted it uses the time of the call. Both are fixed before the first attempt and reused by every retry, so Cekat can recognize retried deliveries. Supply your own `eventId` (for example an order or webhook ID) when the same business event may be sent more than once:
-
-```ts
-await cekat.orderPaid(order.total, order.currency, { email: order.email, eventId: `order-paid-${order.id}`, occurredAt: order.paidAt });
-```
+Every event carries an `occurred_at` timestamp: `occurredAt` (a `Date`), or the time of the call. It is fixed before the first attempt and reused by every retry. Cekat accepts it within the last 24 hours and up to 1 hour ahead. The SDK sends no `event_id`: Cekat assigns it and returns it as `ack.eventId`. Upgrading from 0.x? See [migrating to 1.0](../docs/migration-1.0.md).
 
 ## Keep tracking off the request's critical path
 
@@ -148,7 +182,7 @@ On Bun, `AsyncLocalStorage` is not restored inside `AbortSignal.timeout()` liste
 Bun 1.2.5 through 1.3.x are supported with two differences, both caused by Bun's HTTP client and fixed in Bun 1.4.0:
 
 - **No connection reuse.** Those releases can hand a new request a pooled connection that a server closed mid-response, which makes the request hang, read part of another response, or be sent twice. The SDK therefore opens a new connection for every attempt on Bun before 1.4 (`keepalive: false`). This adds a TCP (and TLS) handshake to each event; keep tracking off the request's critical path as shown above.
-- **A truncated response looks like a network failure.** If the connection closes after Cekat's response headers but before the full body, Bun rejects the request without exposing the status. Instead of `ResponseDecodeError` (received, not retried), the SDK sees a `TransportError`, retries with the same `event_id`, and reports `deliveryOutcomeUnknown: true` if retries are exhausted. A retry may therefore deliver the same event again, as with any network failure. On Bun 1.4.0+ and Node.js the received response is classified exactly.
+- **A truncated response looks like a network failure.** If the connection closes after Cekat's response headers but before the full body, Bun rejects the request without exposing the status. Instead of `ResponseDecodeError` (received, not retried), the SDK sees a `TransportError`, retries with the same payload, and reports `deliveryOutcomeUnknown: true` if retries are exhausted. A retry may therefore deliver the same event again, as with any network failure. On Bun 1.4.0+ and Node.js the received response is classified exactly.
 
 Bun older than 1.2.5 is not tested. See [docs/compatibility.md](docs/compatibility.md#bun) for the evidence.
 
@@ -168,9 +202,9 @@ Only a trimmed 1–128 character `[A-Za-z0-9_-]` visitor becomes the Stripe visi
 
 ## Errors and delivery outcome
 
-Invalid local input rejects with `ValidationError` before network I/O. Received responses have known delivery outcome and reject with `AuthenticationError` (401), `EventDefinitionNotFoundError` (404), `ApiError` (other non-200), or `ResponseDecodeError` (malformed, truncated, or unreadable 200). `TransportError` means outcome is unknown after transport failure or SDK timeout. HTTP bodies retained in errors are bounded to 65,536 bytes.
+Invalid local input rejects with `ValidationError` before network I/O. Received responses have known delivery outcome and reject with `AuthenticationError` (401), `EventDefinitionNotFoundError` (404), `ContractError` (422, with every invalid property in `errors`), `ApiError` (other non-2xx), or `ResponseDecodeError` (malformed, truncated, or unreadable 2xx). `TransportError` means outcome is unknown after transport failure or SDK timeout. HTTP bodies retained in errors are bounded to 65,536 bytes.
 
-Transport failures, SDK timeouts, and HTTP 429, 500, 502, 503, and 504 are retried with capped exponential full jitter (up to 100ms, 200ms, 400ms, 800ms, then 1s). Other statuses, including 400, 401, and 404, are not retried. A valid `Retry-After` header raises the delay to the server's value; if the server asks for more than 5 seconds, the call rejects immediately instead of blocking. A received 200 is never retried, even if its body cannot be read, because the event was already accepted. Retries after an unknown outcome can create duplicate events; they reuse the same `event_id`, but the SDK does not guarantee server-side deduplication.
+Transport failures, SDK timeouts, and HTTP 429, 500, 502, 503, and 504 are retried with capped exponential full jitter (up to 100ms, 200ms, 400ms, 800ms, then 1s). Other statuses, including 400, 401, 404 and 422, are not retried. A valid `Retry-After` header raises the delay to the server's value; if the server asks for more than 5 seconds, the call rejects immediately instead of blocking. A received 2xx is never retried, even if its body cannot be read, because the event was already accepted. Retries after an unknown outcome can deliver an event twice: order and subscription events are then acknowledged as duplicates and stored once, while other events may be stored twice.
 
 ## Browser visitor propagation
 
@@ -214,7 +248,7 @@ The automatic interceptor covers browser global `fetch` and `XMLHttpRequest` onl
 ## Local no-publish package preparation
 
 ```sh
-./scripts/package --version 0.4.0 --output /absolute/empty-directory
+./scripts/package --version 1.0.0 --output /absolute/empty-directory
 ```
 
 Bun support is verified separately with `npm run test:bun` (the test suites on Bun, including the Bun-only `test/bun` servers) and `CEKAT_NODE_RUNTIME=bun scripts/conformance` (the shared conformance fixtures on Bun). Both use Node.js and npm for installation and type checking.

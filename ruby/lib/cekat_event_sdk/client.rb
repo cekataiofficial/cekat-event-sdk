@@ -7,11 +7,11 @@ module CekatEventSdk
   #
   # Each method returns an Acknowledgement (accepted for asynchronous processing) or raises:
   # ValidationError before any request; AuthenticationError (401), EventDefinitionNotFoundError
-  # (404), or ApiError for other non-200 responses; ResponseDecodeError for an invalid or
-  # unreadable 200; TransportError when no response was received. Retries can create duplicate
-  # events; every retry reuses the call's event_id.
+  # (404), ContractError (422), or ApiError for other non-2xx responses; ResponseDecodeError for an
+  # invalid or unreadable 2xx; TransportError when no response was received. Order and subscription
+  # events are deduplicated by Cekat; other events may be duplicated by a retry after a lost response.
   class Client
-    attr_reader :base_url, :timeout, :retry_count
+    attr_reader :base_url, :timeout, :retry_count, :orders, :subscriptions
 
     # sleeper, random, and payload_builder are test seams.
     def initialize(access_token:, base_url: DEFAULT_BASE_URL, timeout: 3, retry_count: 2, transport: Transport.new,
@@ -32,35 +32,28 @@ module CekatEventSdk
       @sleeper = sleeper
       @random = random
       @payload_builder = payload_builder
+      typed = method(:track_typed)
+      @orders = Orders.new(typed)
+      @subscriptions = Subscriptions.new(typed)
     end
 
     # Each event method accepts an EventInput, a Hash, or keyword attributes:
     #   client.user_login(email: "person@example.com", properties: { plan: "pro" })
     def user_registration(event = nil, **attributes)
-      track("user_registration", true, event_from(event, attributes))
+      track("user_registration", event_from(event, attributes))
     end
 
     def user_login(event = nil, **attributes)
-      track("user_login", true, event_from(event, attributes))
-    end
-
-    # Uses the same required amount/currency properties and validation as order_paid.
-    def order_created(event = nil, amount:, currency:, **attributes)
-      track("order_created", true, PayloadBuilder.with_order_paid_properties(amount, currency, event_from(event, attributes)))
+      track("user_login", event_from(event, attributes))
     end
 
     def form_submitted(event = nil, **attributes)
-      track("form_submitted", true, event_from(event, attributes))
+      track("form_submitted", event_from(event, attributes))
     end
 
-    # The required finite amount and nonblank currency are sent as the "amount" and "currency"
-    # properties; the event's properties must not already contain either key.
-    def order_paid(event = nil, amount:, currency:, **attributes)
-      track("order_paid", true, PayloadBuilder.with_order_paid_properties(amount, currency, event_from(event, attributes)))
-    end
-
+    # Sends an event of a definition you created in Cekat.
     def custom_event(event_key, event = nil, **attributes)
-      track(event_key, false, event_from(event, attributes))
+      track(event_key, event_from(event, attributes))
     end
 
     # Runs the block with visitor_id as the current visitor (see VisitorContext.with).
@@ -88,9 +81,14 @@ module CekatEventSdk
       raise ValidationError, "invalid event attributes: #{e.message}"
     end
 
-    def track(event_key, is_common, event)
-      # Encoded once so every retry sends the same event ID and timestamp.
-      body = @payload_builder.build(event_key, is_common, event, @visitor_context.current_visitor_id)
+    def track_typed(event_key, fields, required, event, attributes)
+      TypedFields.require(event_key, fields, *required)
+      track(event_key, TypedFields.merge(fields, event_from(event, attributes)))
+    end
+
+    def track(event_key, event)
+      # Encoded once so every retry sends the same payload and timestamp.
+      body = @payload_builder.build(event_key, event, @visitor_context.current_visitor_id)
       headers = {
         "Authorization" => "Bearer #{@access_token}",
         "Content-Type" => "application/json",

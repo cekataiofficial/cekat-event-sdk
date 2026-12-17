@@ -71,10 +71,10 @@ public final class CekatClientOptions {
     /**
      * Returns the fixed ingest URI.
      *
-     * @return {@code <baseUrl>/api/events/ingest}
+     * @return {@code <baseUrl>/api/v2/events/ingest}
      */
     public URI ingestUri() {
-        return URI.create(baseUrl + "/api/events/ingest");
+        return URI.create(baseUrl + "/api/v2/events/ingest");
     }
 
     /**
@@ -148,7 +148,7 @@ public final class CekatClientOptions {
         }
 
         /**
-         * Sets the origin; the SDK always posts to {@code /api/events/ingest}.
+         * Sets the origin; the SDK always posts to {@code /api/v2/events/ingest}.
          *
          * @param value absolute HTTP(S) origin
          * @return this builder

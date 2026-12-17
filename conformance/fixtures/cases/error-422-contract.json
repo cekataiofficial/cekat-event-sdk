@@ -1,0 +1,61 @@
+{
+  "schema_version": 2,
+  "id": "error-422-contract",
+  "description": "A 422 contract violation is a typed contract error with every invalid property, and is not retried.",
+  "kind": "error",
+  "operation": {
+    "name": "order_paid",
+    "input": {
+      "order_id": "ord-paid",
+      "amount": 125.75,
+      "currency": "IDR"
+    },
+    "event": {
+      "email": "buyer@example.com"
+    }
+  },
+  "responses": [
+    {
+      "status": 422,
+      "body": "{\"success\":false,\"error\":\"order_paid violates its contract: 2 invalid properties\",\"code\":\"contract_violation\",\"errors\":[{\"code\":\"missing_required\",\"property\":\"order_id\",\"message\":\"order_id is required\"},{\"code\":\"invalid_type\",\"property\":\"items[1].price\",\"expected\":\"number\",\"received\":\"string\",\"hint\":\"Send a plain number without separators or quotes, e.g. 150000\",\"message\":\"items[1].price must be a number, but received string\"}]}"
+    }
+  ],
+  "expect": {
+    "result": "contract_error",
+    "attempts": 1,
+    "delivery_outcome_unknown": false,
+    "status": 422,
+    "error_message": "order_paid violates its contract: 2 invalid properties",
+    "server_error": "order_paid violates its contract: 2 invalid properties",
+    "server_code": "contract_violation",
+    "contract_errors": [
+      {
+        "code": "missing_required",
+        "property": "order_id",
+        "message": "order_id is required"
+      },
+      {
+        "code": "invalid_type",
+        "property": "items[1].price",
+        "expected": "number",
+        "received": "string",
+        "hint": "Send a plain number without separators or quotes, e.g. 150000",
+        "message": "items[1].price must be a number, but received string"
+      }
+    ],
+    "retained_body_bytes": 432,
+    "request": {
+      "path": "/api/v2/events/ingest",
+      "authorization": "Bearer conformance-token",
+      "payload": {
+        "event_key": "order_paid",
+        "email": "buyer@example.com",
+        "properties": {
+          "order_id": "ord-paid",
+          "amount": 125.75,
+          "currency": "IDR"
+        }
+      }
+    }
+  }
+}

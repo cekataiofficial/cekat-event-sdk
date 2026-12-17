@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ai.cekat.events.error.ApiException;
+import ai.cekat.events.error.ContractException;
 import ai.cekat.events.error.ResponseDecodeException;
 import ai.cekat.events.error.TransportException;
 import ai.cekat.events.error.ValidationException;
@@ -14,7 +15,9 @@ import ai.cekat.events.internal.Json;
 import ai.cekat.events.support.FakeTransport;
 import ai.cekat.events.transport.TransportFailureException;
 import ai.cekat.events.transport.TransportRequest;
+import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -54,7 +57,7 @@ class CekatClientTest {
         Acknowledgement ack = client(transport).userLogin(event());
         assertEquals("accepted", ack.message());
         TransportRequest request = transport.requests().get(0);
-        assertEquals("https://ingest.example.test/api/events/ingest", request.uri().toString());
+        assertEquals("https://ingest.example.test/api/v2/events/ingest", request.uri().toString());
         assertEquals("Bearer " + TOKEN, request.headers().get("Authorization"));
         assertEquals("application/json", request.headers().get("Content-Type"));
         assertEquals("cekat-event-sdk-java/" + CekatClient.VERSION + " java/" + Runtime.version().feature(), request.headers().get("User-Agent"));
@@ -63,29 +66,109 @@ class CekatClientTest {
         assertFalse(client(transport).toString().contains(TOKEN));
     }
 
+    private static Order order() {
+        return Order.builder().orderId("ord-1").amount(125.75).currency("IDR").build();
+    }
+
     @Test
-    void mapsOperationsToKeysFlagsAndOrderPaidArguments() throws Exception {
+    void mapsOperationsToKeysWithTypedPropertiesAndNoEventIdOrIsCommon() throws Exception {
         FakeTransport transport = new FakeTransport();
         CekatClient client = client(transport);
-        Event event = Event.builder().email("ada@example.test").property("order", "A-1").build();
+        Event event = Event.builder().email("ada@example.test").property("outlet", "A-1").build();
+        Subscription subscription = Subscription.builder().subscriptionId("sub-1").planId("pro").build();
         client.userRegistration(event);
         client.userLogin(event);
-        client.orderCreated(125.75, "IDR", event);
         client.formSubmitted(event);
-        client.orderPaid(125.75, "IDR", event);
-        client.customEvent("trial_started", event);
+        client.orders().created(order(), event);
+        client.orders().paid(order(), event);
+        client.orders().canceled(Order.builder().orderId("ord-1").amount(5).build(), event);
+        client.orders().refunded(Order.builder().orderId("ord-1").amount(125.75).currency("IDR").refundId("rf-1").build(), event);
+        client.subscriptions().started(subscription, event);
+        client.subscriptions().changed(subscription, event);
+        client.subscriptions().canceled(Subscription.builder().subscriptionId("sub-1").build(), event);
+        client.customEvent("webinar_joined", event);
         List<List<Object>> summary = new ArrayList<>();
-        for (int index = 0; index < 6; index++) {
+        for (int index = 0; index < 11; index++) {
             Map<?, ?> payload = payload(transport, index);
-            summary.add(List.of(payload.get("event_key"), payload.get("is_common"), Json.write(payload.get("properties"))));
+            assertFalse(payload.containsKey("event_id"));
+            assertFalse(payload.containsKey("is_common"));
+            summary.add(List.of(payload.get("event_key"), Json.write(payload.get("properties"))));
         }
+        String typed = "\"order_id\":\"ord-1\",\"currency\":\"IDR\",\"amount\":125.75";
         assertEquals(List.of(
-                List.of("user_registration", true, "{\"order\":\"A-1\"}"),
-                List.of("user_login", true, "{\"order\":\"A-1\"}"),
-                List.of("order_created", true, "{\"order\":\"A-1\",\"amount\":125.75,\"currency\":\"IDR\"}"),
-                List.of("form_submitted", true, "{\"order\":\"A-1\"}"),
-                List.of("order_paid", true, "{\"order\":\"A-1\",\"amount\":125.75,\"currency\":\"IDR\"}"),
-                List.of("trial_started", false, "{\"order\":\"A-1\"}")), summary);
+                List.of("user_registration", "{\"outlet\":\"A-1\"}"),
+                List.of("user_login", "{\"outlet\":\"A-1\"}"),
+                List.of("form_submitted", "{\"outlet\":\"A-1\"}"),
+                List.of("order_created", "{\"outlet\":\"A-1\"," + typed + "}"),
+                List.of("order_paid", "{\"outlet\":\"A-1\"," + typed + "}"),
+                List.of("order_canceled", "{\"outlet\":\"A-1\",\"order_id\":\"ord-1\"}"),
+                List.of("order_refunded", "{\"outlet\":\"A-1\",\"order_id\":\"ord-1\",\"currency\":\"IDR\",\"refund_id\":\"rf-1\",\"amount\":125.75}"),
+                List.of("subscription_started", "{\"outlet\":\"A-1\",\"subscription_id\":\"sub-1\",\"plan_id\":\"pro\",\"is_trial\":false}"),
+                List.of("subscription_changed", "{\"outlet\":\"A-1\",\"subscription_id\":\"sub-1\",\"plan_id\":\"pro\"}"),
+                List.of("subscription_canceled", "{\"outlet\":\"A-1\",\"subscription_id\":\"sub-1\"}"),
+                List.of("webinar_joined", "{\"outlet\":\"A-1\"}")), summary);
+    }
+
+    @Test
+    void sendsItemsUtcDatesAndAFreeOrderAmount() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        client(transport).orders().paid(Order.builder().orderId("INV-1").amount(0).currency("IDR").couponCode("FREE100").discountAmount(0)
+                .orderNumber(" ").paymentDueAt(OffsetDateTime.parse("2026-12-20T10:00:00+07:00").toInstant())
+                .items(List.of(Item.builder().productId("SKU-1").name("Kelas").quantity(2).price(new BigDecimal("50000")).variant("Pro").build()))
+                .build(), event());
+        assertEquals("{\"order_id\":\"INV-1\",\"currency\":\"IDR\",\"coupon_code\":\"FREE100\",\"payment_due_at\":\"2026-12-20T03:00:00.000Z\","
+                + "\"amount\":0,\"items\":[{\"product_id\":\"SKU-1\",\"name\":\"Kelas\",\"quantity\":2,\"price\":50000,\"variant\":\"Pro\"}]}",
+                Json.write(payload(transport, 0).get("properties")));
+    }
+
+    @Test
+    void rejectsMissingRequiredFieldsInvalidValuesAndConflictsBeforeAnyRequest() {
+        FakeTransport transport = new FakeTransport();
+        Orders orders = client(transport).orders();
+        Subscriptions subscriptions = client(transport).subscriptions();
+        assertMessage("order_paid requires order_id", () -> orders.paid(Order.builder().amount(1).currency("IDR").build(), event()));
+        assertMessage("order_paid requires amount", () -> orders.paid(Order.builder().orderId("o").currency("IDR").build(), event()));
+        assertMessage("order_created requires currency", () -> orders.created(Order.builder().orderId("o").amount(1).currency(" ").build(), event()));
+        assertMessage("order_refunded requires refund_id", () -> orders.refunded(order(), event()));
+        assertMessage("subscription_started requires plan or plan_id",
+                () -> subscriptions.started(Subscription.builder().subscriptionId("s").build(), event()));
+        assertMessage("order.amount", () -> orders.paid(Order.builder().orderId("o").amount(Double.NaN).currency("IDR").build(), event()));
+        assertMessage("order.items[0].quantity", () -> orders.paid(Order.builder().orderId("o").amount(1).currency("IDR")
+                .items(List.of(Item.builder().productId("p").name("n").quantity(Double.POSITIVE_INFINITY).price(1).build())).build(), event()));
+        assertMessage("\"amount\"", () -> orders.paid(order(), event().toBuilder().property("amount", 2).build()));
+        assertMessage("order must not be null", () -> orders.paid(null, event()));
+        assertMessage("event must not be null", () -> orders.paid(order(), null));
+        assertThrows(ValidationException.class, () -> orders.paid(order(), Event.builder().build()));
+        assertTrue(transport.requests().isEmpty());
+    }
+
+    @Test
+    void mapsContractViolationsAndV2Acknowledgements() throws Exception {
+        String violation = "{\"success\":false,\"error\":\"order_paid violates its contract: 1 invalid property\",\"code\":\"contract_violation\","
+                + "\"errors\":[{\"code\":\"missing_required\",\"property\":\"order_id\",\"message\":\"order_id is required\"},{\"code\":1}]}";
+        String duplicate = "{\"success\":true,\"data\":{\"success\":true,\"message\":\"dup\",\"event_key\":\"order_paid\",\"validated_properties\":[],"
+                + "\"event_id\":\"evt-1\",\"duplicate\":true,\"contract_version\":1,"
+                + "\"warnings\":[{\"code\":\"missing_recommended\",\"property\":\"items\",\"message\":\"items is recommended\"}]}}";
+        FakeTransport transport = new FakeTransport().enqueue(FakeTransport.response(422, violation), FakeTransport.response(202, duplicate),
+                FakeTransport.response(202, "{"));
+        CekatClient client = client(transport);
+        ContractException error = assertThrows(ContractException.class, () -> client.orders().paid(order(), event()));
+        assertEquals(422, error.statusCode());
+        assertEquals("contract_violation", error.serverCode().orElseThrow());
+        assertEquals(List.of(new Issue("missing_required", "order_id", null, null, null, "order_id is required")), error.errors());
+        assertEquals(1, error.attempts());
+        Acknowledgement ack = client.orders().paid(order(), event());
+        assertEquals("evt-1", ack.eventId().orElseThrow());
+        assertTrue(ack.duplicate());
+        assertEquals(1, ack.contractVersion().getAsInt());
+        assertEquals(List.of(new Issue("missing_recommended", "items", null, null, null, "items is recommended")), ack.warnings());
+        ResponseDecodeException decode = assertThrows(ResponseDecodeException.class, () -> client.orders().paid(order(), event()));
+        assertEquals(202, decode.statusCode());
+    }
+
+    private static void assertMessage(String message, org.junit.jupiter.api.function.Executable executable) {
+        ValidationException error = assertThrows(ValidationException.class, executable);
+        assertTrue(error.getMessage().contains(message), error.getMessage());
     }
 
     @Test
@@ -94,8 +177,6 @@ class CekatClientTest {
         CekatClient client = client(transport);
         assertThrows(ValidationException.class, () -> client.userLogin(Event.builder().contactName("Ada").build()));
         assertThrows(ValidationException.class, () -> client.customEvent(" ", event()));
-        assertThrows(ValidationException.class, () -> client.orderPaid(Double.POSITIVE_INFINITY, "IDR", event()));
-        assertThrows(ValidationException.class, () -> client.orderPaid(1, " ", event()));
         assertTrue(transport.requests().isEmpty());
     }
 
@@ -120,14 +201,14 @@ class CekatClientTest {
     @ValueSource(ints = {429, 500, 502, 503, 504})
     void retriesTransientStatusWithIdenticalBody(int status) throws Exception {
         FakeTransport transport = new FakeTransport().enqueue(FakeTransport.response(status, "transient"), FakeTransport.response(200, FakeTransport.SUCCESS));
-        client(transport).orderPaid(1, "IDR", event());
+        client(transport).orders().paid(order(), event());
         assertEquals(2, transport.requests().size());
         assertEquals(transport.body(0), transport.body(1));
     }
 
     @Test
     void doesNotRetryPermanentStatuses() {
-        for (int status : List.of(400, 401, 404, 409, 422, 501)) {
+        for (int status : List.of(400, 401, 404, 409, 501)) {
             FakeTransport transport = new FakeTransport().enqueue(FakeTransport.response(status, "{\"success\":false,\"error\":\"permanent\"}"));
             ApiException error = assertThrows(ApiException.class, () -> client(transport).userLogin(event()));
             assertEquals(status, error.statusCode());

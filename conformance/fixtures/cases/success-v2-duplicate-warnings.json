@@ -1,0 +1,61 @@
+{
+  "schema_version": 2,
+  "id": "success-v2-duplicate-warnings",
+  "description": "A 202 acknowledgement carries the server event ID, the duplicate flag, the contract version and warnings.",
+  "kind": "success",
+  "operation": {
+    "name": "order_paid",
+    "input": {
+      "order_id": "ord-paid",
+      "amount": 125.75,
+      "currency": "IDR"
+    },
+    "event": {
+      "email": "buyer@example.com"
+    }
+  },
+  "responses": [
+    {
+      "status": 202,
+      "body": "{\"success\":true,\"data\":{\"success\":true,\"message\":\"Event 'order_paid' was already accepted with event_id 5b0f6c2e-8d0e-5a54-9a3c-6f1d2a7e4b11\",\"event_key\":\"order_paid\",\"validated_properties\":[\"amount\",\"currency\",\"order_id\"],\"event_id\":\"5b0f6c2e-8d0e-5a54-9a3c-6f1d2a7e4b11\",\"duplicate\":true,\"contract_version\":1,\"warnings\":[{\"code\":\"missing_recommended\",\"property\":\"items\",\"message\":\"items is recommended on order_paid; it unlocks more reports\"}]}}"
+    }
+  ],
+  "expect": {
+    "result": "acknowledgement",
+    "attempts": 1,
+    "delivery_outcome_unknown": false,
+    "acknowledgement": {
+      "success": true,
+      "message": "Event 'order_paid' was already accepted with event_id 5b0f6c2e-8d0e-5a54-9a3c-6f1d2a7e4b11",
+      "event_key": "order_paid",
+      "validated_properties": [
+        "amount",
+        "currency",
+        "order_id"
+      ],
+      "event_id": "5b0f6c2e-8d0e-5a54-9a3c-6f1d2a7e4b11",
+      "duplicate": true,
+      "contract_version": 1,
+      "warnings": [
+        {
+          "code": "missing_recommended",
+          "property": "items",
+          "message": "items is recommended on order_paid; it unlocks more reports"
+        }
+      ]
+    },
+    "request": {
+      "path": "/api/v2/events/ingest",
+      "authorization": "Bearer conformance-token",
+      "payload": {
+        "event_key": "order_paid",
+        "email": "buyer@example.com",
+        "properties": {
+          "order_id": "ord-paid",
+          "amount": 125.75,
+          "currency": "IDR"
+        }
+      }
+    }
+  }
+}

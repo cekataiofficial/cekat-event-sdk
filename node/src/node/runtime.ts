@@ -35,7 +35,7 @@ export function connectionReuseInit(versions?: RuntimeVersions): { keepalive?: f
  * True on Bun releases before 1.4.0, whose HTTP client has the connection-pool defects handled by
  * {@link connectionReuseInit}. On those releases a response whose connection closes after the headers
  * but before the complete body also rejects `fetch()` itself, so the SDK cannot observe its status and
- * treats it as a transport failure (retried with the same event_id). Bun 1.4.0+ and Node.js are unaffected.
+ * treats it as a transport failure (retried with the same payload). Bun 1.4.0+ and Node.js are unaffected.
  */
 export function isBunBefore14(versions?: RuntimeVersions): boolean {
   const runtime = detectRuntime(versions);

@@ -1,12 +1,15 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "validation-missing-identity",
   "description": "An event without a nonblank email or phone number fails locally before any request.",
   "kind": "validation",
   "operation": {
     "name": "order_paid",
-    "amount": 125.75,
-    "currency": "IDR",
+    "input": {
+      "order_id": "ord-paid",
+      "amount": 125.75,
+      "currency": "IDR"
+    },
     "event": {
       "email": "  ",
       "phone_number": "\t",

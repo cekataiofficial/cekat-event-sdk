@@ -6,13 +6,11 @@ require "date"
 
 RSpec.describe CekatEventSdk::PayloadBuilder do
   subject(:builder) do
-    described_class.new(clock: -> { Time.utc(2026, 9, 13, 1, 15, 30, 250_999) }, id_generator: -> { "generated-event-id" })
+    described_class.new(clock: -> { Time.utc(2026, 9, 13, 1, 15, 30, 250_999) })
   end
 
-  let(:uuid_v4) { /\A\h{8}-\h{4}-4\h{3}-[89ab]\h{3}-\h{12}\z/ }
-
-  def build(event, key: "user_login", common: true, ambient: nil)
-    JSON.parse(builder.build(key, common, event, ambient))
+  def build(event, key: "user_login", ambient: nil)
+    JSON.parse(builder.build(key, event, ambient))
   end
 
   def expect_invalid(message, &)
@@ -26,42 +24,41 @@ RSpec.describe CekatEventSdk::PayloadBuilder do
   it "builds the exact payload, preserving identity whitespace and trimming the visitor" do
     event = CekatEventSdk::EventInput.new(email: " ada@example.test ", phone_number: " +628123 ", contact_name: " Ada ",
                                           visitor_id: " explicit\t", properties: { nested: ["value", 12.5, nil] })
-    expect(build(event, key: " custom_event ", common: false, ambient: " ambient ")).to eq(
-      "event_key" => " custom_event ", "event_id" => "generated-event-id", "occurred_at" => "2026-09-13T01:15:30.250Z",
-      "is_common" => false, "email" => " ada@example.test ", "phone_number" => " +628123 ", "contact_name" => " Ada ",
+    expect(build(event, key: " custom_event ", ambient: " ambient ")).to eq(
+      "event_key" => " custom_event ", "occurred_at" => "2026-09-13T01:15:30.250Z",
+      "email" => " ada@example.test ", "phone_number" => " +628123 ", "contact_name" => " Ada ",
       "visitor_id" => "explicit", "properties" => { "nested" => ["value", 12.5, nil] }
     )
   end
 
   it "falls back from a blank explicit visitor to the ambient visitor and omits absent optionals" do
     expect(build(input(visitor_id: " "), ambient: " ambient ")["visitor_id"]).to eq("ambient")
-    expect(build(input, ambient: "\t").keys).to eq(%w[event_key event_id occurred_at is_common email])
+    expect(build(input, ambient: "\t").keys).to eq(%w[event_key occurred_at email])
   end
 
   it "rejects blank keys, missing identity, non-string fields, and non-EventInput events" do
-    expect_invalid("event key") { builder.build(" \t", true, input, nil) }
-    expect_invalid("event key") { builder.build(nil, true, input, nil) }
-    expect_invalid("email or phone number") { builder.build("user_login", true, CekatEventSdk::EventInput.new(email: " ", phone_number: "\n"), nil) }
-    expect_invalid("email must be a String") { builder.build("user_login", true, CekatEventSdk::EventInput.new(email: 42), nil) }
-    expect_invalid("EventInput") { builder.build("user_login", true, { email: "a@b.c" }, nil) }
+    expect_invalid("event key") { builder.build(" \t", input, nil) }
+    expect_invalid("event key") { builder.build(nil, input, nil) }
+    expect_invalid("email or phone number") { builder.build("user_login", CekatEventSdk::EventInput.new(email: " ", phone_number: "\n"), nil) }
+    expect_invalid("email must be a String") { builder.build("user_login", CekatEventSdk::EventInput.new(email: 42), nil) }
+    expect_invalid("EventInput") { builder.build("user_login", { email: "a@b.c" }, nil) }
     expect(build(CekatEventSdk::EventInput.new(phone_number: "+62"))["phone_number"]).to eq("+62")
   end
 
-  it "trims caller event IDs and serializes caller times as UTC milliseconds" do
-    payload = build(input(event_id: " order-1 ", occurred_at: Time.new(2026, 9, 13, 8, 15, 30.250999r, "+07:00")))
-    expect(payload.values_at("event_id", "occurred_at")).to eq(["order-1", "2026-09-13T01:15:30.250Z"])
+  it "serializes caller times as UTC milliseconds and sends no event ID" do
+    payload = build(input(occurred_at: Time.new(2026, 9, 13, 8, 15, 30.250999r, "+07:00")))
+    expect(payload["occurred_at"]).to eq("2026-09-13T01:15:30.250Z")
+    expect(payload).not_to have_key("event_id")
+    expect(payload).not_to have_key("is_common")
     expect(build(input(occurred_at: DateTime.new(2026, 9, 13, 8, 15, 30.25r, "+07:00")))["occurred_at"]).to eq("2026-09-13T01:15:30.250Z")
     expect_invalid("occurred_at must be a Time") { build(input(occurred_at: "2026-09-13")) }
     expect_invalid("between years") { build(input(occurred_at: Time.utc(10_000))) }
   end
 
-  it "generates a distinct lowercase UUID and the call time by default" do
+  it "uses the call time by default" do
     default_builder = described_class.new
     before = Time.now
-    first = JSON.parse(default_builder.build("user_login", true, input(event_id: " "), nil))
-    second = JSON.parse(default_builder.build("user_login", true, input, nil))
-    expect(first["event_id"]).to match(uuid_v4)
-    expect(first["event_id"]).not_to eq(second["event_id"])
+    first = JSON.parse(default_builder.build("user_login", input, nil))
     occurred = Time.iso8601(first["occurred_at"])
     expect(occurred).to be_between(before - 1, Time.now + 1)
   end
@@ -102,25 +99,5 @@ RSpec.describe CekatEventSdk::PayloadBuilder do
     expect_invalid("cycle") { build(input(properties: cycle)) }
     expect_invalid("cycle") { build(input(properties: { items: list_cycle })) }
     expect_invalid("must be a Hash") { build(input(properties: ["value"])) }
-  end
-
-  describe ".with_order_paid_properties" do
-    it "merges amount and currency without mutating caller properties" do
-      properties = { order_id: "ord-1" }
-      merged = described_class.with_order_paid_properties(BigDecimal("125000"), " IDR ", input(properties: properties))
-      expect(build(merged)["properties"]).to eq("order_id" => "ord-1", "amount" => 125_000.0, "currency" => " IDR ")
-      expect(properties).to eq(order_id: "ord-1")
-      expect(build(described_class.with_order_paid_properties(12, "USD", input))["properties"]).to eq("amount" => 12, "currency" => "USD")
-    end
-
-    it "rejects invalid arguments and conflicting properties" do
-      expect_invalid("amount") { described_class.with_order_paid_properties(Float::NAN, "IDR", input) }
-      expect_invalid("amount") { described_class.with_order_paid_properties("125", "IDR", input) }
-      expect_invalid("currency") { described_class.with_order_paid_properties(1, " ", input) }
-      expect_invalid("currency") { described_class.with_order_paid_properties(1, :idr, input) }
-      expect_invalid('"amount"') { described_class.with_order_paid_properties(1, "IDR", input(properties: { amount: 2 })) }
-      expect_invalid('"currency"') { described_class.with_order_paid_properties(1, "IDR", input(properties: { "currency" => "USD" })) }
-      expect_invalid("properties.amount") { build(described_class.with_order_paid_properties(1e16, "IDR", input)) }
-    end
   end
 end

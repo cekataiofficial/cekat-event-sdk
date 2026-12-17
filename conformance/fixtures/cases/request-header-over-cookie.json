@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "request-header-over-cookie",
   "description": "A nonblank inbound visitor header takes precedence over the visitor cookie.",
   "kind": "request",
@@ -17,11 +17,10 @@
     "result": "acknowledgement",
     "attempts": 1,
     "request": {
-      "path": "/api/events/ingest",
+      "path": "/api/v2/events/ingest",
       "authorization": "Bearer conformance-token",
       "payload": {
         "event_key": "user_login",
-        "is_common": true,
         "email": "header@example.com",
         "visitor_id": "header-visitor"
       }

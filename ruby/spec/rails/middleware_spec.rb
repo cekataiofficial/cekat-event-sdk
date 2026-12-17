@@ -20,7 +20,7 @@ end
 
 class OrdersController < ActionController::API
   def create
-    CLIENT.order_paid(email: "buyer@example.test", properties: { order_id: params[:order_id] }, amount: 125_000, currency: "IDR")
+    CLIENT.orders.paid({ order_id: params[:order_id], amount: 125_000, currency: "IDR" }, email: "buyer@example.test")
     render json: { current: CekatEventSdk::Rails::Current.visitor_id, scope: CekatEventSdk::VisitorContext.current_visitor_id }
   end
 
@@ -54,7 +54,7 @@ RSpec.describe CekatEventSdk::Rails::Middleware do
                                                                                       ])
     payloads = TRANSPORT.requests.last(3).map { |sent| JSON.parse(sent[:body]) }
     expect(payloads.map { |payload| payload["visitor_id"] }).to eq(["header", "browser-cookie", nil])
-    expect(payloads.first["properties"]).to eq("order_id" => "ord-1", "amount" => 125_000, "currency" => "IDR")
+    expect(payloads.first["properties"]).to eq("order_id" => "ord-1", "currency" => "IDR", "amount" => 125_000)
     expect(CekatEventSdk::Rails::Current.visitor_id).to be_nil
     expect(CekatEventSdk::VisitorContext.current_visitor_id).to be_nil
   end

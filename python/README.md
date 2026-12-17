@@ -26,27 +26,75 @@ cekat = Client(os.environ["CEKAT_ACCESS_TOKEN"])
 
 ack = cekat.user_registration(Event(email="ada@example.com", contact_name="Ada Lovelace"))
 cekat.user_login(Event(email="ada@example.com"))
-cekat.order_created(125_000, "IDR", Event(phone_number="+6281234567890", properties={"order_id": "ord_123"}))
 cekat.form_submitted(Event(email="ada@example.com", properties={"form_id": "contact"}))
-cekat.order_paid(125_000, "IDR", Event(email="ada@example.com", properties={"order_id": "ord_123"}))
-cekat.custom_event("trial_started", Event(email="ada@example.com", properties={"plan": "pro"}))
+cekat.custom_event("webinar_joined", Event(email="ada@example.com", properties={"webinar": "growth-101"}))
 
 print(ack.event_key, ack.message, ack.validated_properties)
 ```
 
-`order_created(amount, currency, event)` and `order_paid(amount, currency, event)` require a finite amount and nonblank currency, sent as `properties.amount` and `properties.currency`; do not also put those keys in `Event.properties`. They differ only in their event key.
+`custom_event(event_key, event)` sends an event of a definition you created in Cekat. Events go to `POST /api/v2/events/ingest`.
+
+### Orders and subscriptions
+
+Order and subscription events have a typed contract that Cekat checks. Send one event per real-world fact:
+
+| Situation | Call |
+| --- | --- |
+| Order placed, paid later (transfer, VA, COD) | `orders.created`, then `orders.paid` |
+| Order paid at checkout | `orders.paid` |
+| Unpaid order expires or is cancelled | `orders.canceled` |
+| Full or partial refund | `orders.refunded` (one per refund, with its own `refund_id`) |
+| Subscription paid at signup | `orders.paid` with `purchase_type=PurchaseType.SUBSCRIPTION_NEW`, `subscription_id`, `billing_interval` |
+| Renewal charge | `orders.paid` with `PurchaseType.SUBSCRIPTION_RENEWAL` and a new `order_id` |
+| Free trial starts (nothing paid) | `subscriptions.started` with `is_trial=True` |
+| Plan upgrade or downgrade | `subscriptions.changed`; a proration charge is `orders.paid` with `PurchaseType.SUBSCRIPTION_CHANGE` |
+| Subscription cancelled | `subscriptions.canceled` (`ends_at` for cancel at period end) |
+| Credit top-up | `orders.paid` with `PurchaseType.TOP_UP`; credits as `Item.quantity` |
+| Free order (100% coupon) | `orders.paid` with `amount=0` |
+
+```python
+from decimal import Decimal
+
+from cekat_event_sdk import Event, Item, Order, PaymentMethod, PurchaseType, SalesChannel, Subscription
+
+ack = cekat.orders.paid(
+    Order(
+        order_id="INV-10977",
+        amount=Decimal("2235000"),
+        currency="IDR",
+        purchase_type=PurchaseType.ONE_TIME,
+        sales_channel=SalesChannel.WEBSITE,
+        payment_method=PaymentMethod.QRIS,
+        discount_amount=100_000,
+        shipping_amount=15_000,
+        items=[
+            Item(product_id="SKU-01", name="Kelas Bisnis Online", quantity=1, price=1_110_000),
+            Item(product_id="SKU-07", name="Template Pack", variant="Pro", quantity=2, price=605_000),
+        ],
+    ),
+    Event(email="maya.p@example.com", occurred_at=paid_at, properties={"outlet_name": "Jakarta"}),
+)
+cekat.subscriptions.started(
+    Subscription(subscription_id="SUB-3400", plan_id="pro-monthly", is_trial=True, trial_ends_at=trial_ends_at),
+    Event(email="maya.p@example.com"),
+)
+```
+
+Amounts are `int`, `float` or `Decimal` in major units (`150000` for Rp150.000, `12.5` for $12.50). `amount` is required on `orders.created`, `orders.paid` and `orders.refunded`, so `0` records a free order rather than a forgotten amount. Date-times must be timezone-aware. The SDK checks only that required fields are present (`order_id`, `amount` and `currency`; `refund_id` on refunds; `subscription_id` and `plan` or `plan_id` on subscription starts and changes) and that values have the right Python type. Cekat checks everything else and raises a `ContractError` listing every invalid property. The constants (`PurchaseType`, `SalesChannel`, `PaymentMethod`, `BillingInterval`) are provided, but any string is accepted. `Event.properties` must not repeat a typed field; your own extra properties are stored as sent.
+
+Cekat derives the event ID of these events from `order_id`, `refund_id` or `subscription_id`, so sending the same order twice, or a retry after a lost response, returns `ack.duplicate == True` and is stored once. `ack.event_id` is that ID; `ack.warnings` lists remarks such as a missing recommended field.
 
 The async client has the same methods as coroutines:
 
 ```python
 import asyncio
 
-from cekat_event_sdk import AsyncClient, Event
+from cekat_event_sdk import AsyncClient, Event, Order
 
 async def main() -> None:
     async with AsyncClient("server-access-token") as cekat:
-        ack = await cekat.order_paid(
-            125_000, "IDR", Event(email="ada@example.com", properties={"order_id": "ord_123"})
+        ack = await cekat.orders.paid(
+            Order(order_id="ord_123", amount=125_000, currency="IDR"), Event(email="ada@example.com")
         )
         print(ack.event_key, ack.message)
 
@@ -54,8 +102,6 @@ asyncio.run(main())
 ```
 
 Every event needs a nonblank `email` or `phone_number`. Identity strings are sent exactly as given; they are trimmed only to check that they are not blank.
-
-`form_submitted(event)` sends the common `form_submitted` event (`is_common: true`). `order_paid(amount, currency, event)` sends `amount` (a finite `int`, `float`, or `Decimal`) and `currency` (a nonblank string, sent unchanged) as `properties.amount` and `properties.currency`. Passing either key in `properties` as well is a `ValidationError`.
 
 `properties` accepts `None`, `bool`, `str`, finite numbers, lists, tuples, and dicts with string keys, nested to any reasonable depth. Integers (and integral floats) must be within ±9,007,199,254,740,991. Cycles, `datetime`, `set`, `bytes`, and other objects are rejected before anything is sent, and the error names the property path but never its value.
 
@@ -65,24 +111,9 @@ An `Acknowledgement` means Cekat accepted the event for asynchronous processing.
 
 A client created with `Client(...)` or `AsyncClient(...)` owns its HTTP pool: close it with `close()`/`aclose()` or a `with`/`async with` block. You may pass your own pool instead — `Client(token, http_client=httpx.Client(...))` or `AsyncClient(token, http_client=httpx.AsyncClient(...))` — and the SDK will never close it. `Client` is thread-safe. Use an `AsyncClient` from the event loop that created its pool.
 
-## Event IDs and timestamps
+## Timestamps
 
-Every event carries an `event_id` and an `occurred_at`:
-
-```python
-from datetime import datetime, timezone
-
-cekat.order_paid(
-    125_000,
-    "IDR",
-    Event(email="ada@example.com", event_id=f"order-paid-{order.id}", occurred_at=order.paid_at),
-)
-```
-
-- `event_id` lets Cekat recognise duplicate deliveries. It is trimmed; when absent or blank the SDK generates a random UUID. Use a stable ID derived from your own records when you may resend the same event.
-- `occurred_at` must be a timezone-aware `datetime`; it defaults to the time of the call and is sent in UTC with millisecond precision.
-
-Both values are fixed once per call and reused for every retry.
+Every event carries an `occurred_at`: a timezone-aware `datetime`, defaulting to the time of the call, sent in UTC with millisecond precision. It is fixed once per call and reused for every retry. Cekat accepts it within the last 24 hours and up to 1 hour ahead. The SDK sends no `event_id`: Cekat assigns it and returns it as `ack.event_id`. Upgrading from 0.x? See [migrating to 1.0](../docs/migration-1.0.md).
 
 ## Request visitor context
 
@@ -205,24 +236,28 @@ All errors inherit from `CekatError`, which exposes `message`, `attempts`, and `
 | `ValidationError` | Invalid configuration or event input; nothing was sent. |
 | `AuthenticationError` | HTTP 401. Subclass of `HttpError`. |
 | `EventDefinitionNotFoundError` | HTTP 404. Subclass of `HttpError`. |
-| `ApiError` | Any other non-200 response. Subclass of `HttpError`. |
-| `ResponseDecodeError` | HTTP 200 whose body was invalid, over 65,536 bytes, or unreadable. The event was received. |
+| `ContractError` | HTTP 422: the event breaks its contract; `errors` lists every invalid property. Nothing was stored. Subclass of `HttpError`. |
+| `ApiError` | Any other non-2xx response. Subclass of `HttpError`. |
+| `ResponseDecodeError` | A 2xx whose body was invalid, over 65,536 bytes, or unreadable. The event was received. |
 | `TransportError` | No response after all attempts. `delivery_outcome_unknown` is `True`: Cekat may have received the event. The underlying `httpx` exception is `cause`. |
 
 `HttpError` subclasses expose `status_code`, `message` (the server's `error` text, else the HTTP reason phrase), `code`, and `raw_body` (at most 65,536 bytes).
 
 ```python
-from cekat_event_sdk import HttpError, TransportError
+from cekat_event_sdk import ContractError, HttpError, Order, TransportError
 
 try:
-    cekat.order_paid(125_000, "IDR", Event(email=email))
+    cekat.orders.paid(Order(order_id=order_id, amount=125_000, currency="IDR"), Event(email=email))
+except ContractError as error:
+    for issue in error.errors:
+        log.error("%s: %s", issue.property, issue.message)  # e.g. items[1].price
 except TransportError as error:
     log.warning("Cekat unreachable after %d attempts; delivery outcome unknown", error.attempts)
 except HttpError as error:
     log.error("Cekat rejected the event (%d): %s", error.status_code, error.message)
 ```
 
-The SDK makes up to `retry_count + 1` attempts (3 by default). It retries connection failures, timeouts, and HTTP 429, 500, 502, 503, and 504 — never other statuses. Before retry *n* it waits a random delay between 0 and min(100 ms × 2ⁿ⁻¹, 1 s). A `Retry-After` header raises that delay to the requested value; if the server asks for more than 5 seconds, the SDK stops and raises the error instead of blocking. A retried event keeps its `event_id`, so Cekat can recognise it, but a `TransportError` still means the event may have arrived.
+The SDK makes up to `retry_count + 1` attempts (3 by default). It retries connection failures, timeouts, and HTTP 429, 500, 502, 503, and 504 — never other statuses, including 422. Before retry *n* it waits a random delay between 0 and min(100 ms × 2ⁿ⁻¹, 1 s). A `Retry-After` header raises that delay to the requested value; if the server asks for more than 5 seconds, the SDK stops and raises the error instead of blocking. A `TransportError` means the event may have arrived: resending an order or subscription event is then acknowledged as a duplicate and stored once, while other events may be stored twice.
 
 Cancelling the task awaiting an `AsyncClient` call interrupts the request or backoff immediately and propagates `asyncio.CancelledError` unchanged, with no further attempts. Cancellation during a request leaves the delivery outcome unknown.
 
@@ -249,7 +284,7 @@ python3 -m venv .venv
 .venv/bin/python -m ruff check src tests && .venv/bin/python -m ruff format --check src tests
 .venv/bin/python -m mypy
 ../scripts/conformance.sh --language python  # shared contract against the mock ingest server
-.venv/bin/python scripts/package --version 0.4.0 --output /absolute/empty/dir
+.venv/bin/python scripts/package --version 1.0.0 --output /absolute/empty/dir
 ```
 
 `pip install -c constraints-lowest.txt -e ".[test,django,flask,asgi,fastapi]"` installs the declared dependency floors. `scripts/package` runs every check plus `pip-audit`, builds the wheel and sdist, runs `twine check`, and writes a SHA-256 `manifest.json`. It never uploads, signs, tags, or pushes; releases to PyPI run from the repository's `release-python.yml` workflow when a `python/vX.Y.Z` tag is pushed. See [docs/compatibility.md](docs/compatibility.md) for supported versions.

@@ -2,7 +2,7 @@
 
 This directory is the normative, language-neutral handoff for the seven Cekat Event SDKs and the root CI runner. It defines the fixture corpus, schemas, mock process, and the boundary that each language runner must implement. It does not define language-specific build commands or SDK error classes.
 
-The production target is `POST https://t.cekat.ai/api/events/ingest`. SDKs may configure a base origin, but `POST /api/events/ingest` is fixed and must not be independently configurable. Every request uses `Authorization: Bearer <access_token>` and JSON content.
+The production target is `POST https://t.cekat.ai/api/v2/events/ingest` (SDK 1.0 and later; 0.x targets `/api/events/ingest`). SDKs may configure a base origin, but `POST /api/v2/events/ingest` is fixed and must not be independently configurable. Every request uses `Authorization: Bearer <access_token>` and JSON content.
 
 ## Start and stop the mock
 
@@ -94,7 +94,7 @@ A limitation is accepted only when a runtime cannot expose the behavior a fixtur
 
 | Runner | Runtime | Fixture shape | Required behavior | Accepted fallback |
 | --- | --- | --- | --- | --- |
-| Node.js SDK | Bun before 1.4.0 | a single queued `200` with `disconnect_after_headers` (`success-body-interrupted`) | `response_decode_error`, 1 attempt | Bun rejects `fetch()` when the connection closes after the headers but before the complete body, so the status is unobservable. The attempt is classified as a transport failure: 2 to `retry_count + 1` requests with identical payload, `event_id`, and `occurred_at`, full-jitter delays, and either a `TransportError` with `delivery_outcome_unknown: true` or a later acknowledgement. Deviation label: `bun-before-1.4-truncated-response`. |
+| Node.js SDK | Bun before 1.4.0 | a single queued `200` with `disconnect_after_headers` (`success-body-interrupted`) | `response_decode_error`, 1 attempt | Bun rejects `fetch()` when the connection closes after the headers but before the complete body, so the status is unobservable. The attempt is classified as a transport failure: 2 to `retry_count + 1` requests with identical payload and `occurred_at`, full-jitter delays, and either a `TransportError` with `delivery_outcome_unknown: true` or a later acknowledgement. Deviation label: `bun-before-1.4-truncated-response`. |
 
 ## Delivery semantics
 
@@ -112,13 +112,21 @@ Properties admit only recursive JSON null, booleans, strings, finite numbers, ar
 
 ## Operation arguments
 
-`order_created` and `order_paid` each take two required arguments in addition to the event: a finite number `amount` and a string `currency`. The SDK sends them as `properties.amount` and `properties.currency`, merged with any caller properties, and applies the ordinary properties rules to `amount` (so integral amounts must be within the safe-integer range). `currency` must be nonblank after trimming and is otherwise transmitted unchanged; the SDK does not validate currency codes. Caller properties that already contain an `amount` or `currency` key are a validation error rather than being silently overwritten. Non-finite amounts are a validation error. The wrappers differ only in their fixed event key. Fixtures declare these arguments as `operation.amount` and `operation.currency`, which are required for both order operations and forbidden for every other operation. The other three operations take no additional arguments.
+`user_registration`, `user_login` and `form_submitted` take only the event; `custom_event` also takes its `event_key`.
+
+The order operations (`order_created`, `order_paid`, `order_canceled`, `order_refunded`) and the subscription operations (`subscription_started`, `subscription_changed`, `subscription_canceled`) each take a typed input in addition to the event. Fixtures declare it as `operation.input`, in wire (snake_case) keys; it is required for these seven operations and forbidden for every other operation. Runners map it to the language's typed input (for example Go's `cekat.Order` and `cekat.Subscription`). The SDK sends every input field as a property, merged with any caller properties, and applies the ordinary properties rules to them (so integral amounts must be within the safe-integer range). Caller properties that already contain a typed field's key are a validation error rather than being silently overwritten. Date-time inputs are sent as UTC RFC 3339 with exactly millisecond precision. `amount` is always sent on `order_created`, `order_paid` and `order_refunded`, so `0` records a free order, and on `order_canceled` and the subscription operations only together with a currency. `is_trial` is always sent on `subscription_started`. Other zero or blank input fields are left out. Where a language's typed input requires the order or subscription ID at construction (Python, PHP, .NET, Ruby), a runner passes it blank when a fixture omits it, so the SDK's own required-field check is what the fixture exercises.
+
+The SDK checks only that required fields are present: `order_id` and `currency` on `order_created` and `order_paid`; `order_id` on `order_canceled`; `order_id`, `refund_id` and `currency` on `order_refunded`; `subscription_id` and one of `plan` or `plan_id` on `subscription_started` and `subscription_changed`; `subscription_id` on `subscription_canceled`. A missing one is a validation error with zero attempts. Formats, bounds and enum values are checked by the server only, which answers `422` with a `contract_error`, so the SDKs cannot drift from the server's contract.
+
+A `422` response is a `contract_error`: the caller-visible message is the envelope `error`, the code is `code`, and `contract_errors` is the envelope's `errors` list in order, each entry with `code`, `property`, `expected`, `received`, `hint` and `message` as sent. It is never retried.
+
+A successful response is any `2xx` with the success envelope. The acknowledgement carries `event_id`, `duplicate`, `contract_version` and `warnings` when the server sends them; `duplicate: true` is a success.
 
 ## Event identity, timestamp, and client identification
 
-Every payload carries `event_id` and `occurred_at`. A caller-supplied event ID is trimmed for emptiness and transmission; a blank or absent event ID is replaced by a lowercase random (version 4) UUID. `occurred_at` is the caller-supplied time, or the time of the SDK call when absent, serialized as UTC RFC 3339 with exactly millisecond precision (`2026-09-13T01:15:30.250Z`), truncating finer precision. Both values are fixed once per SDK call and are identical in every retry attempt, so the server can deduplicate retried deliveries by `event_id`; SDKs still must not claim that the server enforces deduplication.
+Payloads carry no `event_id` and no `is_common`: the server derives order and subscription event IDs from their natural keys and chooses the event's contract from its key. Every payload carries `occurred_at`, the caller-supplied time, or the time of the SDK call when absent, serialized as UTC RFC 3339 with exactly millisecond precision (`2026-09-13T01:15:30.250Z`), truncating finer precision. It is fixed once per SDK call and is identical in every retry attempt.
 
-When a fixture's expected payload omits `event_id` or `occurred_at`, runners assert that each journaled value is generated (a lowercase version 4 UUID, and a canonical UTC millisecond timestamp within the case's execution window), that it is identical across every journaled attempt, and then remove it before the exact payload comparison. When the expected payload declares either value, it is compared exactly.
+When a fixture's expected payload omits `occurred_at`, runners assert that each journaled value is generated (a canonical UTC millisecond timestamp within the case's execution window), that it is identical across every journaled attempt, and then remove it before the exact payload comparison. When the expected payload declares it, it is compared exactly. A journaled `event_id` or `is_common` fails the case.
 
 Every request sends `User-Agent: cekat-event-sdk-<language>/<semver>`, optionally followed by a space and runtime details, where `<language>` is the runner's language directory name. Runners assert this header on every journaled attempt. A fixture's `minimum_retry_delays_ms` declares, per retry, a lower bound on the delay the SDK selected before that retry.
 
@@ -138,7 +146,7 @@ POST /__control/responses
 GET /__control/requests
   response: {"requests":[JournalEntry,...]}
 
-POST /api/events/ingest
+POST /api/v2/events/ingest
   journals first, then consumes one queued response FIFO;
   an empty queue returns the canonical 200 success envelope
 ```

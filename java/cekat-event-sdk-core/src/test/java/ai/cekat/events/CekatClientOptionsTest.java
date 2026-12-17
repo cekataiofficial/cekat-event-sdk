@@ -15,12 +15,12 @@ class CekatClientOptionsTest {
     void defaultsAndOriginNormalization() {
         CekatClientOptions defaults = CekatClientOptions.defaults();
         assertEquals(URI.create("https://t.cekat.ai"), defaults.baseUrl());
-        assertEquals(URI.create("https://t.cekat.ai/api/events/ingest"), defaults.ingestUri());
+        assertEquals(URI.create("https://t.cekat.ai/api/v2/events/ingest"), defaults.ingestUri());
         assertEquals(Duration.ofSeconds(3), defaults.timeout());
         assertEquals(2, defaults.retryCount());
-        assertEquals(URI.create("http://127.0.0.1:8080/api/events/ingest"),
+        assertEquals(URI.create("http://127.0.0.1:8080/api/v2/events/ingest"),
                 CekatClientOptions.builder().baseUrl("HTTP://127.0.0.1:8080/").build().ingestUri());
-        assertEquals(URI.create("https://[::1]:8443/api/events/ingest"),
+        assertEquals(URI.create("https://[::1]:8443/api/v2/events/ingest"),
                 CekatClientOptions.builder().baseUrl("https://[::1]:8443").build().ingestUri());
     }
 

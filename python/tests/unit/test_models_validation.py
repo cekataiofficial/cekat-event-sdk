@@ -11,14 +11,14 @@ from typing import Any
 import pytest
 
 import cekat_event_sdk
-from cekat_event_sdk import Acknowledgement, Event, ValidationError
+from cekat_event_sdk import Acknowledgement, Event, Item, Order, Subscription, ValidationError
+from cekat_event_sdk.orders import order_fields, require, subscription_fields, with_typed_fields
 from cekat_event_sdk.validation import (
     build_body,
     normalize_origin,
     validate_access_token,
     validate_retry_count,
     validate_timeout,
-    with_order_paid_properties,
 )
 
 
@@ -29,16 +29,14 @@ class Plan(str, Enum):
 FIXED = datetime(2026, 9, 13, 1, 15, 30, 250_999, tzinfo=timezone.utc)
 
 
-def body(
-    event: Event, key: str = "custom", is_common: bool = False, ambient: str | None = None
-) -> dict[str, Any]:
-    raw = build_body(key, is_common, event, ambient, now=lambda: FIXED, new_event_id=lambda: "generated-id")
+def body(event: Event, key: str = "custom", ambient: str | None = None) -> dict[str, Any]:
+    raw = build_body(key, event, ambient, now=lambda: FIXED)
     decoded: dict[str, Any] = json.loads(raw)
     return decoded
 
 
 def test_package_exposes_initial_version_and_public_names() -> None:
-    assert cekat_event_sdk.__version__ == "0.4.0"
+    assert cekat_event_sdk.__version__ == "1.0.0"
     for name in cekat_event_sdk.__all__:
         assert hasattr(cekat_event_sdk, name)
 
@@ -52,15 +50,13 @@ def test_models_are_frozen() -> None:
         ack.message = "changed"  # type: ignore[misc]
 
 
-def test_payload_preserves_identity_and_adds_generated_fields() -> None:
+def test_payload_preserves_identity_and_sends_no_event_id_or_is_common() -> None:
     payload = body(
         Event(email=" a@example.test ", phone_number="", contact_name=" Ada ", properties={"n": 1})
     )
     assert payload == {
         "event_key": "custom",
-        "event_id": "generated-id",
         "occurred_at": "2026-09-13T01:15:30.250Z",
-        "is_common": False,
         "email": " a@example.test ",
         "phone_number": "",
         "contact_name": " Ada ",
@@ -69,24 +65,13 @@ def test_payload_preserves_identity_and_adds_generated_fields() -> None:
     assert "business_id" not in payload
 
 
-def test_explicit_event_id_is_trimmed_and_occurred_at_converted_to_utc() -> None:
+def test_occurred_at_is_converted_to_utc_milliseconds() -> None:
     offset = timezone(timedelta(hours=7))
     payload = body(
-        Event(
-            email="a@example.test",
-            event_id=" evt-checkout-123 ",
-            occurred_at=datetime(2026, 9, 13, 8, 15, 30, 250_000, tzinfo=offset),
-        )
+        Event(email="a@example.test", occurred_at=datetime(2026, 9, 13, 8, 15, 30, 250_000, tzinfo=offset))
     )
-    assert payload["event_id"] == "evt-checkout-123"
     assert payload["occurred_at"] == "2026-09-13T01:15:30.250Z"
-    assert body(Event(email="a", event_id="   "))["event_id"] == "generated-id"
-
-
-def test_default_event_id_is_a_lowercase_uuid4() -> None:
-    payload = json.loads(build_body("k", False, Event(email="a"), None))
-    assert payload["event_id"] == payload["event_id"].lower()
-    assert payload["event_id"][14] == "4"
+    assert "event_id" not in json.loads(build_body("k", Event(email="a"), None))
 
 
 def test_naive_occurred_at_is_rejected() -> None:
@@ -121,7 +106,7 @@ def test_visitor_precedence(explicit: str | None, ambient: str | None, expected:
 )
 def test_invalid_events(key: str, event: Any, match: str) -> None:
     with pytest.raises(ValidationError, match=match):
-        build_body(key, False, event, None)
+        build_body(key, event, None)
 
 
 def test_properties_accept_json_values() -> None:
@@ -199,39 +184,94 @@ def test_validation_messages_do_not_echo_values() -> None:
     assert str(caught.value) == "properties.card.number is not a JSON-compatible value"
 
 
-def test_order_paid_merges_amount_and_currency() -> None:
-    event = with_order_paid_properties(125.75, " IDR ", Event(email="a", properties={"order_id": "o"}))
-    assert body(event)["properties"] == {"order_id": "o", "amount": 125.75, "currency": " IDR "}
-    assert (
-        body(with_order_paid_properties(Decimal("10"), "USD", Event(email="a")))["properties"]["amount"] == 10
+def test_order_fields_send_typed_values_items_and_utc_dates() -> None:
+    offset = timezone(timedelta(hours=7))
+    order = Order(
+        order_id="INV-1",
+        amount=0,
+        currency="IDR",
+        coupon_code="FREE100",
+        discount_amount=0,
+        order_number=" ",
+        payment_due_at=datetime(2026, 12, 20, 10, 0, tzinfo=offset),
+        items=[Item(product_id="SKU-1", name="Kelas", quantity=2, price=Decimal("50000"), variant="Pro")],
     )
+    fields = require("order_paid", order_fields(order, "always"), "order_id", "amount", "currency")
+    event = with_typed_fields(fields, Event(email="a", properties={"outlet": "Jakarta"}))
+    assert body(event)["properties"] == {
+        "outlet": "Jakarta",
+        "order_id": "INV-1",
+        "amount": 0,
+        "currency": "IDR",
+        "coupon_code": "FREE100",
+        "payment_due_at": "2026-12-20T03:00:00.000Z",
+        "items": [{"product_id": "SKU-1", "name": "Kelas", "quantity": 2, "price": 50000, "variant": "Pro"}],
+    }
+    assert order_fields(Order(order_id="o", amount=5), "with_currency") == {"order_id": "o"}
+    started = subscription_fields(Subscription(subscription_id="s", plan="Pro", amount=9), with_trial=True)
+    assert started == {"subscription_id": "s", "plan": "Pro", "is_trial": False}
 
 
 @pytest.mark.parametrize(
-    ("amount", "currency", "properties", "match"),
+    ("build", "match"),
     [
-        (math.nan, "IDR", None, "amount"),
-        (math.inf, "IDR", None, "amount"),
-        (Decimal("NaN"), "IDR", None, "amount"),
-        (True, "IDR", None, "amount"),
-        ("10", "IDR", None, "amount"),
-        (10, "  ", None, "currency"),
-        (10, None, None, "currency"),
-        (10, "IDR", {"amount": 1}, '"amount"'),
-        (10, "IDR", {"currency": "USD"}, '"currency"'),
+        (
+            lambda: require(
+                "order_paid",
+                order_fields(Order(order_id="o", currency="IDR"), "always"),
+                "order_id",
+                "amount",
+                "currency",
+            ),
+            "order_paid requires amount",
+        ),
+        (
+            lambda: require(
+                "order_paid",
+                order_fields(Order(order_id=" ", amount=1, currency="IDR"), "always"),
+                "order_id",
+            ),
+            "order_paid requires order_id",
+        ),
+        (
+            lambda: require("s", subscription_fields(Subscription(subscription_id="s")), "plan|plan_id"),
+            "s requires plan or plan_id",
+        ),
+        (lambda: order_fields(Order(order_id="o", amount=math.nan), "always"), "order.amount"),
+        (lambda: order_fields(Order(order_id="o", amount=Decimal("NaN")), "always"), "order.amount"),
+        (lambda: order_fields(Order(order_id="o", amount=True), "always"), "order.amount"),
+        (lambda: order_fields(Order(order_id="o", amount="10"), "always"), "order.amount"),  # type: ignore[arg-type]
+        (lambda: order_fields(Order(order_id=1), "always"), "order.order_id"),  # type: ignore[arg-type]
+        (
+            lambda: order_fields(Order(order_id="o", payment_due_at=datetime(2026, 1, 1)), "always"),
+            "timezone-aware",
+        ),
+        (lambda: order_fields(Order(order_id="o", billing_interval_count=1.5), "always"), "integer"),  # type: ignore[arg-type]
+        (lambda: order_fields(Order(order_id="o", items="x"), "always"), "order.items"),  # type: ignore[arg-type]
+        (
+            lambda: order_fields(Order(order_id="o", items=[{"product_id": "p"}]), "always"),  # type: ignore[list-item]
+            r"order\.items\[0\]",
+        ),
+        (
+            lambda: order_fields(
+                Order(order_id="o", items=[Item(product_id="p", name="n", quantity=math.inf, price=1)]),
+                "always",
+            ),
+            r"items\[0\]\.quantity",
+        ),
+        (lambda: order_fields({"order_id": "o"}, "always"), "cekat_event_sdk.Order"),
+        (lambda: with_typed_fields({"amount": 1}, Event(email="a", properties={"amount": 2})), '"amount"'),
     ],
 )
-def test_order_paid_rejects_invalid_arguments(
-    amount: Any, currency: Any, properties: Any, match: str
-) -> None:
+def test_typed_inputs_reject_invalid_values(build: Any, match: str) -> None:
     with pytest.raises(ValidationError, match=match):
-        with_order_paid_properties(amount, currency, Event(email="a", properties=properties))
+        build()
 
 
-def test_order_paid_unsafe_integer_amount_fails_ordinary_property_rules() -> None:
-    event = with_order_paid_properties(2**53, "IDR", Event(email="a"))
+def test_unsafe_integer_amount_fails_ordinary_property_rules() -> None:
+    fields = order_fields(Order(order_id="o", amount=2**53, currency="IDR"), "always")
     with pytest.raises(ValidationError, match=r"properties\.amount"):
-        body(event)
+        body(with_typed_fields(fields, Event(email="a")))
 
 
 @pytest.mark.parametrize(

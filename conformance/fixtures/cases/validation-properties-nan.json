@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "validation-properties-nan",
   "description": "The nan runtime properties recipe fails locally before any request.",
   "kind": "validation",

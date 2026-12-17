@@ -42,13 +42,39 @@ RSpec.describe CekatEventSdk::ResponseDecoder do
   it "maps structured errors to typed exceptions" do
     body = '{"success":false,"error":"defined server error","code":"fixture_code"}'
     { 400 => CekatEventSdk::ApiError, 401 => CekatEventSdk::AuthenticationError,
-      404 => CekatEventSdk::EventDefinitionNotFoundError, 422 => CekatEventSdk::ApiError }.each do |status, klass|
+      404 => CekatEventSdk::EventDefinitionNotFoundError, 422 => CekatEventSdk::ContractError }.each do |status, klass|
       expect { decode(FakeTransport.response(status, body, reason: "Fallback")) }.to raise_error(klass) { |error|
         expect(error.class).to eq(klass)
         expect(error).to have_attributes(message: "defined server error", code: "fixture_code", status: status, raw_body: body,
                                          attempts: 2, delivery_outcome_unknown?: false)
       }
     end
+  end
+
+  it "decodes contract violations and the v2 acknowledgement fields leniently" do
+    violation = '{"success":false,"error":"invalid","code":"contract_violation","errors":[' \
+                '{"code":"missing_required","property":"order_id","message":"order_id is required"},{"code":1},' \
+                '{"code":"invalid_type","property":"items[0].price","expected":"number","received":"string","hint":"send a number","message":"bad"}]}'
+    expect { decode(FakeTransport.response(422, violation)) }.to raise_error(CekatEventSdk::ContractError) { |error|
+      expect(error.errors).to eq([
+                                   CekatEventSdk::Issue.new(code: "missing_required", message: "order_id is required", property: "order_id"),
+                                   CekatEventSdk::Issue.new(code: "invalid_type", message: "bad", property: "items[0].price", expected: "number",
+                                                            received: "string", hint: "send a number")
+                                 ])
+    }
+    expect { decode(FakeTransport.response(422, "not json")) }.to raise_error(CekatEventSdk::ContractError) { |error| expect(error.errors).to eq([]) }
+
+    duplicate = '{"success":true,"data":{"success":true,"message":"dup","event_key":"order_paid","validated_properties":[],' \
+                '"event_id":"evt-1","duplicate":true,"contract_version":1,' \
+                '"warnings":[{"code":"missing_recommended","property":"items","message":"items is recommended"}]}}'
+    ack = decode(FakeTransport.response(202, duplicate))
+    expect(ack).to have_attributes(event_id: "evt-1", duplicate?: true, contract_version: 1,
+                                   warnings: [CekatEventSdk::Issue.new(code: "missing_recommended", property: "items", message: "items is recommended")])
+
+    lenient = '{"success":true,"data":{"success":true,"message":"ok","event_key":"x","validated_properties":[],' \
+              '"event_id":7,"duplicate":"yes","contract_version":-1,"warnings":{}}}'
+    expect(decode(FakeTransport.response(200, lenient))).to have_attributes(event_id: nil, duplicate: false, contract_version: nil, warnings: [])
+    expect { decode(FakeTransport.response(201, "{")) }.to raise_error(CekatEventSdk::ResponseDecodeError) { |error| expect(error.status).to eq(201) }
   end
 
   it "uses the reason phrase, then status text, for malformed error bodies" do

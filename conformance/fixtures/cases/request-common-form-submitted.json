@@ -1,0 +1,30 @@
+{
+  "schema_version": 2,
+  "id": "request-common-form-submitted",
+  "description": "The form submitted wrapper sends its fixed predefined event key.",
+  "kind": "request",
+  "operation": {
+    "name": "form_submitted",
+    "event": {
+      "email": "buyer@example.com",
+      "properties": {
+        "form": "contact"
+      }
+    }
+  },
+  "expect": {
+    "result": "acknowledgement",
+    "attempts": 1,
+    "request": {
+      "path": "/api/v2/events/ingest",
+      "authorization": "Bearer conformance-token",
+      "payload": {
+        "event_key": "form_submitted",
+        "email": "buyer@example.com",
+        "properties": {
+          "form": "contact"
+        }
+      }
+    }
+  }
+}

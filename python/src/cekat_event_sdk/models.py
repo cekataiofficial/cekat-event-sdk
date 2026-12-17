@@ -15,8 +15,7 @@ class Event:
     ``properties`` values may be ``None``, ``bool``, ``str``, finite ``int``/``float``/``Decimal``,
     lists, tuples, and dicts with ``str`` keys. Integers must be within ±(2**53 - 1).
 
-    ``event_id`` lets Cekat deduplicate deliveries; when blank the SDK generates a random UUID and
-    reuses it for every retry. ``occurred_at`` must be timezone-aware and defaults to the call time.
+    ``occurred_at`` must be timezone-aware and defaults to the call time. Cekat assigns the event ID.
     """
 
     email: str | None = None
@@ -24,8 +23,19 @@ class Event:
     contact_name: str | None = None
     visitor_id: str | None = None
     properties: Mapping[str, Any] | None = None
-    event_id: str | None = None
     occurred_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Issue:
+    """A remark about one property: a contract violation (in a ContractError) or a warning."""
+
+    code: str
+    message: str
+    property: str | None = None
+    expected: str | None = None
+    received: str | None = None
+    hint: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,3 +51,11 @@ class Acknowledgement:
     event_key: str
     validated_properties: tuple[str, ...]
     raw_body: bytes
+    #: The event ID Cekat assigned; derived from the order, refund or subscription ID for typed events.
+    event_id: str | None = None
+    #: True when Cekat already had this event and did not store it again. Still a success.
+    duplicate: bool = False
+    #: The contract version the event was checked against, for order and subscription events.
+    contract_version: int | None = None
+    #: Remarks that did not reject the event, such as a missing recommended property.
+    warnings: tuple[Issue, ...] = ()

@@ -6,7 +6,7 @@ RSpec.describe CekatEventSdk::Transport do
   subject(:transport) { described_class.new }
 
   def post(server, timeout: 2)
-    transport.post(uri: "#{server.origin}/api/events/ingest", headers: { "Content-Type" => "application/json" }, body: "{}", timeout: timeout)
+    transport.post(uri: "#{server.origin}/api/v2/events/ingest", headers: { "Content-Type" => "application/json" }, body: "{}", timeout: timeout)
   end
 
   it "returns status, reason phrase, headers, and body" do
@@ -46,7 +46,7 @@ RSpec.describe CekatEventSdk::Transport do
       expect { post(server, timeout: 0.2) }.to raise_error(CekatEventSdk::Transport::Failure, /Timeout/)
     end
     expect do
-      transport.post(uri: "http://127.0.0.1:1/api/events/ingest", headers: {}, body: "{}", timeout: 0.5)
+      transport.post(uri: "http://127.0.0.1:1/api/v2/events/ingest", headers: {}, body: "{}", timeout: 0.5)
     end.to raise_error(CekatEventSdk::Transport::Failure, /ECONNREFUSED|Errno/)
   end
 end

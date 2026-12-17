@@ -1,0 +1,38 @@
+{
+  "schema_version": 2,
+  "id": "request-v2-order-refunded",
+  "description": "order_refunded sends the refund ID and refunded amount.",
+  "kind": "request",
+  "operation": {
+    "name": "order_refunded",
+    "input": {
+      "order_id": "INV-10977",
+      "refund_id": "RF-1",
+      "amount": 605000,
+      "currency": "IDR",
+      "reason": "customer_request"
+    },
+    "event": {
+      "email": "buyer@example.com"
+    }
+  },
+  "expect": {
+    "result": "acknowledgement",
+    "attempts": 1,
+    "request": {
+      "path": "/api/v2/events/ingest",
+      "authorization": "Bearer conformance-token",
+      "payload": {
+        "event_key": "order_refunded",
+        "email": "buyer@example.com",
+        "properties": {
+          "order_id": "INV-10977",
+          "refund_id": "RF-1",
+          "amount": 605000,
+          "currency": "IDR",
+          "reason": "customer_request"
+        }
+      }
+    }
+  }
+}

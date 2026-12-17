@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import random
 from collections.abc import Awaitable, Callable
-from decimal import Decimal
 from types import TracebackType
+from typing import Any
 
 import anyio
 import httpx
@@ -22,9 +22,10 @@ from ._shared import (
 from .context import current_visitor_id
 from .errors import ValidationError
 from .models import Acknowledgement, Event
+from .orders import AsyncOrders, AsyncSubscriptions, with_typed_fields
 from .protocol import BoundedBuffer, ReceivedResponse, decode
 from .retry import is_retryable_status, retry_delay
-from .validation import build_body, with_order_paid_properties
+from .validation import build_body
 
 
 class AsyncClient:
@@ -52,31 +53,26 @@ class AsyncClient:
         self._http = http_client if http_client is not None else httpx.AsyncClient()
         self._sleep = _sleep
         self._uniform = _uniform
+        #: Order events (created, paid, canceled, refunded) with a typed contract Cekat checks.
+        self.orders = AsyncOrders(self._track_typed)
+        #: Subscription events (started, changed, canceled) with a typed contract Cekat checks.
+        self.subscriptions = AsyncSubscriptions(self._track_typed)
 
     def __repr__(self) -> str:
         return f"AsyncClient(url={self._settings.url!r})"
 
     async def user_registration(self, event: Event) -> Acknowledgement:
-        return await self._track("user_registration", True, event)
+        return await self._track("user_registration", event)
 
     async def user_login(self, event: Event) -> Acknowledgement:
-        return await self._track("user_login", True, event)
-
-    async def order_created(
-        self, amount: float | int | Decimal, currency: str, event: Event
-    ) -> Acknowledgement:
-        """Track ``order_created``; ``amount`` and ``currency`` are sent as properties."""
-        return await self._track("order_created", True, with_order_paid_properties(amount, currency, event))
+        return await self._track("user_login", event)
 
     async def form_submitted(self, event: Event) -> Acknowledgement:
-        return await self._track("form_submitted", True, event)
-
-    async def order_paid(self, amount: float | int | Decimal, currency: str, event: Event) -> Acknowledgement:
-        """Track ``order_paid``; ``amount`` and ``currency`` are sent as properties."""
-        return await self._track("order_paid", True, with_order_paid_properties(amount, currency, event))
+        return await self._track("form_submitted", event)
 
     async def custom_event(self, event_key: str, event: Event) -> Acknowledgement:
-        return await self._track(event_key, False, event)
+        """Track an event of a definition created in Cekat. For orders use ``orders``/``subscriptions``."""
+        return await self._track(event_key, event)
 
     async def aclose(self) -> None:
         """Close the SDK-created HTTP client. Injected clients are left open."""
@@ -91,8 +87,11 @@ class AsyncClient:
     ) -> None:
         await self.aclose()
 
-    async def _track(self, event_key: str, is_common: bool, event: Event) -> Acknowledgement:
-        body = build_body(event_key, is_common, event, current_visitor_id())
+    async def _track_typed(self, event_key: str, fields: dict[str, Any], event: Event) -> Acknowledgement:
+        return await self._track(event_key, with_typed_fields(fields, event))
+
+    async def _track(self, event_key: str, event: Event) -> Acknowledgement:
+        body = build_body(event_key, event, current_visitor_id())
         attempts = 0
         while True:
             attempts += 1

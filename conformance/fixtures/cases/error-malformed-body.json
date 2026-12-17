@@ -1,17 +1,17 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "error-malformed-body",
   "description": "A malformed non-200 body retains status classification and its reason phrase.",
   "kind": "error",
   "operation": {
     "name": "order_paid",
-    "amount": 125.75,
-    "currency": "IDR",
+    "input": {
+      "order_id": "ord-paid",
+      "amount": 125.75,
+      "currency": "IDR"
+    },
     "event": {
-      "email": "buyer@example.com",
-      "properties": {
-        "order_id": "ord-paid"
-      }
+      "email": "buyer@example.com"
     }
   },
   "responses": [
@@ -28,11 +28,10 @@
     "error_message": "I'm a teapot",
     "retained_body_bytes": 21,
     "request": {
-      "path": "/api/events/ingest",
+      "path": "/api/v2/events/ingest",
       "authorization": "Bearer conformance-token",
       "payload": {
         "event_key": "order_paid",
-        "is_common": true,
         "email": "buyer@example.com",
         "properties": {
           "order_id": "ord-paid",

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -88,7 +87,7 @@ func TestBuildPayloadRejectsNonPortableProperties(t *testing.T) {
 		{name: "slice cycle", properties: map[string]any{"items": sliceCycle}, wantText: "cycle"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := buildPayload(context.Background(), "order_paid", true, Event{Email: "ada@example.test", Properties: tt.properties})
+			_, err := buildPayload(context.Background(), "order_paid", Event{Email: "ada@example.test", Properties: tt.properties})
 			var validationErr *ValidationError
 			if !errors.As(err, &validationErr) {
 				t.Fatalf("buildPayload() error = %T %v, want *ValidationError", err, err)
@@ -115,15 +114,12 @@ func TestBuildPayloadPreservesIdentityWhitespaceAndCopiesProperties(t *testing.T
 		Properties:  properties,
 	}
 
-	payload, err := buildPayload(context.Background(), " custom_event ", false, event)
+	payload, err := buildPayload(context.Background(), " custom_event ", event)
 	if err != nil {
 		t.Fatalf("buildPayload() error = %v", err)
 	}
 	if got, want := payload.EventKey, " custom_event "; got != want {
 		t.Errorf("EventKey = %q, want %q", got, want)
-	}
-	if payload.IsCommon {
-		t.Error("IsCommon = true, want false")
 	}
 	if got, want := payload.Email, event.Email; got != want {
 		t.Errorf("Email = %q, want unchanged %q", got, want)
@@ -145,7 +141,7 @@ func TestBuildPayloadPreservesIdentityWhitespaceAndCopiesProperties(t *testing.T
 }
 
 func TestBuildPayloadRejectsInvalidEvent(t *testing.T) {
-	if _, err := buildPayload(context.Background(), "order_paid", true, Event{ContactName: "Ada"}); err == nil {
+	if _, err := buildPayload(context.Background(), "order_paid", Event{ContactName: "Ada"}); err == nil {
 		t.Fatal("buildPayload() error = nil, want identity validation error")
 	}
 }
@@ -154,7 +150,7 @@ func TestBuildPayloadEncodesPropertiesWithStandardJSON(t *testing.T) {
 	text := "pointer value"
 	var nilPointer *string
 	occurred := time.Date(2026, 9, 13, 8, 15, 30, 250_000_000, time.FixedZone("WIB", 7*60*60))
-	payload, err := buildPayload(context.Background(), "order_paid", true, Event{
+	payload, err := buildPayload(context.Background(), "order_paid", Event{
 		Email: "ada@example.test",
 		Properties: map[string]any{
 			"bytes":     []byte{1, 2},
@@ -200,20 +196,14 @@ func TestBuildPayloadEncodesPropertiesWithStandardJSON(t *testing.T) {
 	}
 }
 
-var uuidV4Pattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
-
-func TestBuildPayloadEventIDAndOccurredAt(t *testing.T) {
+func TestBuildPayloadOccurredAt(t *testing.T) {
 	t.Run("generated", func(t *testing.T) {
 		before := time.Now().UTC().Truncate(time.Millisecond)
-		first, err := buildPayload(context.Background(), "order_paid", true, Event{Email: "ada@example.test", EventID: " \t"})
+		first, err := buildPayload(context.Background(), "order_paid", Event{Email: "ada@example.test"})
 		if err != nil {
 			t.Fatalf("buildPayload() error = %v", err)
 		}
 		after := time.Now().UTC()
-		second, _ := buildPayload(context.Background(), "order_paid", true, Event{Email: "ada@example.test"})
-		if !uuidV4Pattern.MatchString(first.EventID) || !uuidV4Pattern.MatchString(second.EventID) || first.EventID == second.EventID {
-			t.Errorf("generated event IDs = %q, %q, want distinct lowercase v4 UUIDs", first.EventID, second.EventID)
-		}
 		occurredAt, err := time.Parse(occurredAtLayout, first.OccurredAt)
 		if err != nil || occurredAt.Before(before) || occurredAt.After(after) {
 			t.Errorf("generated OccurredAt = %q (%v), want call time between %v and %v", first.OccurredAt, err, before, after)
@@ -221,12 +211,12 @@ func TestBuildPayloadEventIDAndOccurredAt(t *testing.T) {
 	})
 	t.Run("explicit", func(t *testing.T) {
 		occurred := time.Date(2026, 9, 13, 8, 15, 30, 250_999_999, time.FixedZone("WIB", 7*60*60))
-		payload, err := buildPayload(context.Background(), "order_paid", true, Event{Email: "ada@example.test", EventID: " evt-123 ", OccurredAt: occurred})
+		payload, err := buildPayload(context.Background(), "order_paid", Event{Email: "ada@example.test", OccurredAt: occurred})
 		if err != nil {
 			t.Fatalf("buildPayload() error = %v", err)
 		}
-		if payload.EventID != "evt-123" || payload.OccurredAt != "2026-09-13T01:15:30.250Z" {
-			t.Errorf("payload = (%q, %q), want trimmed event ID and truncated UTC milliseconds", payload.EventID, payload.OccurredAt)
+		if payload.OccurredAt != "2026-09-13T01:15:30.250Z" {
+			t.Errorf("OccurredAt = %q, want truncated UTC milliseconds", payload.OccurredAt)
 		}
 	})
 }
