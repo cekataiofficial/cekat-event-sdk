@@ -25,15 +25,16 @@ use Cekat\EventSdk\Transport\TransportRequest;
  *
  * Every method returns an Acknowledgement (accepted for asynchronous processing) or throws:
  * ValidationException before any request; AuthenticationException (401),
- * EventDefinitionNotFoundException (404), or ApiException for other non-200 responses;
- * ResponseDecodeException for an invalid or unreadable 200; TransportException when no
- * response was received. Retries may create duplicate events; each retry reuses the event ID.
+ * EventDefinitionNotFoundException (404), ContractException (422), or ApiException for other
+ * non-2xx responses; ResponseDecodeException for an invalid or unreadable 2xx; TransportException
+ * when no response was received. Order and subscription events are deduplicated by Cekat; other
+ * events may be duplicated by a retry after a lost response.
  */
 final class Client
 {
-    public const VERSION = '0.4.0';
+    public const VERSION = '1.0.0';
 
-    private const INGEST_PATH = '/api/events/ingest';
+    private const INGEST_PATH = '/api/v2/events/ingest';
 
     private readonly ClientOptions $options;
     private readonly Transport $transport;
@@ -42,6 +43,12 @@ final class Client
     /** @var \Closure(int): int */
     private readonly \Closure $random;
     private readonly PayloadBuilder $payloads;
+
+    /** Order events (created, paid, canceled, refunded) with a typed contract that Cekat checks. */
+    public readonly Orders $orders;
+
+    /** Subscription events (started, changed, canceled) with a typed contract that Cekat checks. */
+    public readonly Subscriptions $subscriptions;
 
     /**
      * @param Sleeper|null $sleeper @internal Test seam.
@@ -69,52 +76,39 @@ final class Client
         $this->sleeper = $sleeper ?? new SystemSleeper();
         $this->random = $random ?? static fn(int $max): int => random_int(0, $max);
         $this->payloads = $payloads ?? new PayloadBuilder();
+        $track = fn(string $eventKey, EventInput $event): Acknowledgement => $this->track($eventKey, $event);
+        $this->orders = new Orders($track);
+        $this->subscriptions = new Subscriptions($track);
     }
 
-    /** Submits the common user_registration event. */
+    /** Submits the user_registration event. */
     public function userRegistration(EventInput $event): Acknowledgement
     {
-        return $this->track('user_registration', true, $event);
+        return $this->track('user_registration', $event);
     }
 
-    /** Submits the common user_login event. */
+    /** Submits the user_login event. */
     public function userLogin(EventInput $event): Acknowledgement
     {
-        return $this->track('user_login', true, $event);
+        return $this->track('user_login', $event);
     }
 
-    /** Submits the common order_created event with the same amount and currency properties as order_paid. */
-    public function orderCreated(int|float $amount, string $currency, EventInput $event): Acknowledgement
-    {
-        return $this->track('order_created', true, PayloadBuilder::withOrderPaidProperties($amount, $currency, $event));
-    }
-
-    /** Submits the common form_submitted event. */
+    /** Submits the form_submitted event. */
     public function formSubmitted(EventInput $event): Acknowledgement
     {
-        return $this->track('form_submitted', true, $event);
+        return $this->track('form_submitted', $event);
     }
 
-    /**
-     * Submits the common order_paid event. The required finite $amount and nonblank $currency
-     * are sent as the "amount" and "currency" properties; $event->properties must not already
-     * contain either key. Currency codes are not validated by the SDK.
-     */
-    public function orderPaid(int|float $amount, string $currency, EventInput $event): Acknowledgement
-    {
-        return $this->track('order_paid', true, PayloadBuilder::withOrderPaidProperties($amount, $currency, $event));
-    }
-
-    /** Submits an event using a caller-provided event key. */
+    /** Submits an event of a definition you created in Cekat. */
     public function customEvent(string $eventKey, EventInput $event): Acknowledgement
     {
-        return $this->track($eventKey, false, $event);
+        return $this->track($eventKey, $event);
     }
 
-    private function track(string $eventKey, bool $isCommon, EventInput $event): Acknowledgement
+    private function track(string $eventKey, EventInput $event): Acknowledgement
     {
-        // Encoded once so every retry sends the same event ID and timestamp.
-        $body = $this->payloads->build($eventKey, $isCommon, $event, $this->visitorContext->current());
+        // Encoded once so every retry sends the same payload and timestamp.
+        $body = $this->payloads->build($eventKey, $event, $this->visitorContext->current());
         $request = new TransportRequest('POST', $this->options->baseUrl . self::INGEST_PATH, [
             'Authorization' => 'Bearer ' . $this->accessToken,
             'Content-Type' => 'application/json',

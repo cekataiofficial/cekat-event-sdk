@@ -23,7 +23,7 @@ final class GuzzleTransportTest extends TestCase
     {
         $this->server = RawHttpServer::start([['raw' => $raw, 'delay_ms' => $delayMs]]);
 
-        return (new GuzzleTransport())->send(new TransportRequest('POST', $this->server->origin . '/api/events/ingest', ['Content-Type' => 'application/json'], '{}'), $timeout);
+        return (new GuzzleTransport())->send(new TransportRequest('POST', $this->server->origin . '/api/v2/events/ingest', ['Content-Type' => 'application/json'], '{}'), $timeout);
     }
 
     public function testReturnsStatusHeadersReasonPhraseAndBody(): void
@@ -73,6 +73,6 @@ final class GuzzleTransportTest extends TestCase
         }
 
         $this->expectException(TransportFailure::class);
-        (new GuzzleTransport())->send(new TransportRequest('POST', 'http://127.0.0.1:1/api/events/ingest', [], '{}'), 0.5);
+        (new GuzzleTransport())->send(new TransportRequest('POST', 'http://127.0.0.1:1/api/v2/events/ingest', [], '{}'), 0.5);
     }
 }

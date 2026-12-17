@@ -10,6 +10,7 @@ use Cekat\EventSdk\EventInput;
 use Cekat\EventSdk\Exception\ValidationException;
 use Cekat\EventSdk\Integration\Laravel\CekatServiceProvider;
 use Cekat\EventSdk\Integration\Laravel\VisitorMiddleware;
+use Cekat\EventSdk\Order;
 use Cekat\EventSdk\Tests\Support\FakeTransport;
 use Cekat\EventSdk\Transport\Transport;
 use Illuminate\Contracts\Config\Repository;
@@ -51,7 +52,7 @@ final class LaravelIntegrationTest extends TestCase
     protected function defineRoutes($router): void
     {
         Route::middleware(['web', VisitorMiddleware::class])->post('/orders', static function (Request $request, Client $client) {
-            $client->orderPaid(125000, 'IDR', new EventInput(email: 'buyer@example.test', properties: ['order_id' => (string) $request->input('order_id')]));
+            $client->orders->paid(new Order(orderId: (string) $request->input('order_id'), amount: 125000, currency: 'IDR'), new EventInput(email: 'buyer@example.test'));
 
             return response()->json(['visitor' => app(VisitorContextInterface::class)->current()]);
         });
@@ -70,11 +71,11 @@ final class LaravelIntegrationTest extends TestCase
         $this->call('POST', '/orders', ['order_id' => 'ord-2'], [], [], ['HTTP_COOKIE' => '_cekat_visitor_id=browser-cookie'])->assertOk();
         $this->call('POST', '/orders', ['order_id' => 'ord-3'])->assertOk()->assertJson(['visitor' => null]);
 
-        self::assertSame('https://ingest.example.test/api/events/ingest', $this->transport->requests[0]->url);
+        self::assertSame('https://ingest.example.test/api/v2/events/ingest', $this->transport->requests[0]->url);
         self::assertSame('Bearer laravel-token', $this->transport->requests[0]->headers['Authorization']);
         self::assertSame([1.5, 1.5, 1.5], $this->transport->timeouts);
         self::assertSame('header-visitor', $this->transport->payload(0)['visitor_id']);
-        self::assertSame(['order_id' => 'ord-1', 'amount' => 125000, 'currency' => 'IDR'], $this->transport->payload(0)['properties']);
+        self::assertSame(['order_id' => 'ord-1', 'currency' => 'IDR', 'amount' => 125000], $this->transport->payload(0)['properties']);
         self::assertSame('browser-cookie', $this->transport->payload(1)['visitor_id']);
         self::assertArrayNotHasKey('visitor_id', $this->transport->payload(2));
     }

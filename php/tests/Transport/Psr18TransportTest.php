@@ -34,7 +34,7 @@ final class Psr18TransportTest extends TestCase
             }
         };
         $factory = new HttpFactory();
-        $response = (new Psr18Transport($client, $factory, $factory))->send(new TransportRequest('POST', 'https://ingest.example.test/api/events/ingest', ['Authorization' => 'Bearer t'], '{"a":1}'), 3.0);
+        $response = (new Psr18Transport($client, $factory, $factory))->send(new TransportRequest('POST', 'https://ingest.example.test/api/v2/events/ingest', ['Authorization' => 'Bearer t'], '{"a":1}'), 3.0);
 
         self::assertNotNull($client->request);
         self::assertSame('POST', $client->request->getMethod());

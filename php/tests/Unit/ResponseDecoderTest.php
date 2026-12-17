@@ -6,9 +6,11 @@ namespace Cekat\EventSdk\Tests\Unit;
 
 use Cekat\EventSdk\Exception\ApiException;
 use Cekat\EventSdk\Exception\AuthenticationException;
+use Cekat\EventSdk\Exception\ContractException;
 use Cekat\EventSdk\Exception\EventDefinitionNotFoundException;
 use Cekat\EventSdk\Exception\ResponseDecodeException;
 use Cekat\EventSdk\Internal\ResponseDecoder;
+use Cekat\EventSdk\Issue;
 use Cekat\EventSdk\Transport\TransportResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -63,7 +65,7 @@ final class ResponseDecoderTest extends TestCase
     public function testMapsStructuredErrorsToTypedExceptions(): void
     {
         $body = '{"success":false,"error":"defined server error","code":"fixture_code"}';
-        foreach ([400 => ApiException::class, 401 => AuthenticationException::class, 404 => EventDefinitionNotFoundException::class, 422 => ApiException::class] as $status => $type) {
+        foreach ([400 => ApiException::class, 401 => AuthenticationException::class, 404 => EventDefinitionNotFoundException::class, 422 => ContractException::class] as $status => $type) {
             $error = $this->expectApi(new TransportResponse($status, [], $body, 'Fallback'));
             self::assertSame($type, $error::class);
             self::assertSame('defined server error', $error->getMessage());
@@ -73,6 +75,44 @@ final class ResponseDecoderTest extends TestCase
             self::assertFalse($error->deliveryOutcomeUnknown);
         }
         self::assertNull($this->expectApi(new TransportResponse(400, [], '{"success":false,"error":"no code"}', ''))->serverCode);
+    }
+
+    public function testContractViolationsAndV2AcknowledgementFields(): void
+    {
+        $body = '{"success":false,"error":"order_paid violates its contract","code":"contract_violation","errors":['
+            . '{"code":"missing_required","property":"order_id","message":"order_id is required"},{"code":1},'
+            . '{"code":"invalid_type","property":"items[0].price","expected":"number","received":"string","hint":"send a number","message":"bad"}]}';
+        $error = $this->expectApi(new TransportResponse(422, [], $body, ''));
+        self::assertInstanceOf(ContractException::class, $error);
+        self::assertEquals([
+            new Issue('missing_required', 'order_id is required', 'order_id'),
+            new Issue('invalid_type', 'bad', 'items[0].price', 'number', 'string', 'send a number'),
+        ], $error->errors);
+        $fallback = $this->expectApi(new TransportResponse(422, [], 'not json', ''));
+        self::assertInstanceOf(ContractException::class, $fallback);
+        self::assertSame([], $fallback->errors);
+
+        $ack = ResponseDecoder::decode(new TransportResponse(202, [], '{"success":true,"data":{"success":true,"message":"dup","event_key":"order_paid",'
+            . '"validated_properties":[],"event_id":"evt-1","duplicate":true,"contract_version":1,'
+            . '"warnings":[{"code":"missing_recommended","property":"items","message":"items is recommended"}]}}', 'Accepted'), 1);
+        self::assertSame('evt-1', $ack->eventId);
+        self::assertTrue($ack->duplicate);
+        self::assertSame(1, $ack->contractVersion);
+        self::assertEquals([new Issue('missing_recommended', 'items is recommended', 'items')], $ack->warnings);
+
+        $plain = ResponseDecoder::decode(new TransportResponse(200, [], '{"success":true,"data":{"success":true,"message":"ok","event_key":"x",'
+            . '"validated_properties":[],"event_id":7,"duplicate":"yes","contract_version":-1,"warnings":{}}}', 'OK'), 1);
+        self::assertNull($plain->eventId);
+        self::assertFalse($plain->duplicate);
+        self::assertNull($plain->contractVersion);
+        self::assertSame([], $plain->warnings);
+
+        try {
+            ResponseDecoder::decode(new TransportResponse(201, [], '{', 'Created'), 1);
+            self::fail('Expected ResponseDecodeException');
+        } catch (ResponseDecodeException $decode) {
+            self::assertSame(201, $decode->statusCode);
+        }
     }
 
     public function testMalformedErrorsUseReasonPhraseThenStatusText(): void
