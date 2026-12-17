@@ -28,17 +28,17 @@ func readBoundedBody(reader io.Reader) (body []byte, overflow bool, err error) {
 
 func decodeResponse(statusCode int, reader io.Reader, attempts int) (*Acknowledgement, error) {
 	body, overflow, readErr := readBoundedBody(reader)
-	if statusCode == http.StatusOK {
+	if statusCode >= 200 && statusCode < 300 {
 		if readErr != nil {
-			return nil, responseDecodeError(body, attempts, readErr)
+			return nil, responseDecodeError(statusCode, body, attempts, readErr)
 		}
 		if overflow {
-			return nil, responseDecodeError(body, attempts, errInvalidResponseEnvelope)
+			return nil, responseDecodeError(statusCode, body, attempts, errInvalidResponseEnvelope)
 		}
 
 		acknowledgement, err := decodeSuccessEnvelope(body)
 		if err != nil {
-			return nil, responseDecodeError(body, attempts, err)
+			return nil, responseDecodeError(statusCode, body, attempts, err)
 		}
 		acknowledgement.RawBody = body
 		return acknowledgement, nil
@@ -52,10 +52,10 @@ func decodeResponse(statusCode int, reader io.Reader, attempts int) (*Acknowledg
 	return nil, newStatusError(statusCode, message, code, body, attempts)
 }
 
-func responseDecodeError(body []byte, attempts int, cause error) *ResponseDecodeError {
+func responseDecodeError(statusCode int, body []byte, attempts int, cause error) *ResponseDecodeError {
 	return &ResponseDecodeError{
 		Message:    "invalid response envelope",
-		StatusCode: http.StatusOK,
+		StatusCode: statusCode,
 		Body:       body,
 		Attempts:   attempts,
 		Cause:      cause,
@@ -68,6 +68,8 @@ func newStatusError(statusCode int, message, code string, body []byte, attempts 
 		return &AuthenticationError{StatusCode: statusCode, Message: message, Code: code, Body: body, Attempts: attempts}
 	case http.StatusNotFound:
 		return &EventDefinitionNotFoundError{StatusCode: statusCode, Message: message, Code: code, Body: body, Attempts: attempts}
+	case http.StatusUnprocessableEntity:
+		return &ContractError{StatusCode: statusCode, Message: message, Code: code, Errors: decodeIssues(body), Body: body, Attempts: attempts}
 	default:
 		return &APIError{StatusCode: statusCode, Message: message, Code: code, Body: body, Attempts: attempts}
 	}
@@ -83,6 +85,10 @@ type successData struct {
 	Message             *string            `json:"message"`
 	EventKey            *string            `json:"event_key"`
 	ValidatedProperties *[]json.RawMessage `json:"validated_properties"`
+	EventID             string             `json:"event_id"`
+	Duplicate           bool               `json:"duplicate"`
+	ContractVersion     *int               `json:"contract_version"`
+	Warnings            []Issue            `json:"warnings"`
 }
 
 func decodeSuccessEnvelope(body []byte) (*Acknowledgement, error) {
@@ -117,6 +123,10 @@ func decodeSuccessEnvelope(body []byte) (*Acknowledgement, error) {
 		Message:             *data.Message,
 		EventKey:            *data.EventKey,
 		ValidatedProperties: validatedProperties,
+		EventID:             data.EventID,
+		Duplicate:           data.Duplicate,
+		ContractVersion:     data.ContractVersion,
+		Warnings:            data.Warnings,
 	}, nil
 }
 
@@ -148,4 +158,16 @@ func decodeErrorEnvelope(body []byte) (message, code string) {
 func isJSONObject(value json.RawMessage) bool {
 	trimmed := strings.TrimSpace(string(value))
 	return len(trimmed) > 1 && trimmed[0] == '{' && trimmed[len(trimmed)-1] == '}'
+}
+
+// decodeIssues reads the errors list of a 422 body. An unreadable list is
+// empty: the status, message and code still describe the rejection.
+func decodeIssues(body []byte) []Issue {
+	var envelope struct {
+		Errors []Issue `json:"errors"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return nil
+	}
+	return envelope.Errors
 }

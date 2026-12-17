@@ -39,7 +39,7 @@ func TestProcessContract(t *testing.T) {
 	post(t, process.ready.ControlURL+"/__control/reset", "")
 	post(t, process.ready.ControlURL+"/__control/responses", `{"responses":[{"status":201,"headers":{"X-Reply":"queued"},"body":"queued response"}]}`)
 
-	response, err := http.Post(process.ready.BaseURL+"/api/events/ingest", "application/json", strings.NewReader(`{"event":"example"}`))
+	response, err := http.Post(process.ready.BaseURL+"/api/v2/events/ingest", "application/json", strings.NewReader(`{"event":"example"}`))
 	if err != nil {
 		t.Fatalf("post ingest: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestProcessContract(t *testing.T) {
 	if err := json.NewDecoder(journalResponse.Body).Decode(&journal); err != nil {
 		t.Fatalf("decode journal: %v", err)
 	}
-	if journalResponse.StatusCode != http.StatusOK || len(journal.Requests) != 1 || journal.Requests[0].Sequence != 1 || journal.Requests[0].Path != "/api/events/ingest" || journal.Requests[0].Body != `{"event":"example"}` {
+	if journalResponse.StatusCode != http.StatusOK || len(journal.Requests) != 1 || journal.Requests[0].Sequence != 1 || journal.Requests[0].Path != "/api/v2/events/ingest" || journal.Requests[0].Body != `{"event":"example"}` {
 		t.Fatalf("unexpected journal: status=%d entries=%+v", journalResponse.StatusCode, journal.Requests)
 	}
 
@@ -110,7 +110,7 @@ func TestSignalDuringDelayedInFlightRequestExitsCleanly(t *testing.T) {
 
 			requestDone := make(chan error, 1)
 			go func() {
-				response, err := http.Post(process.ready.BaseURL+"/api/events/ingest", "application/json", strings.NewReader(`{}`))
+				response, err := http.Post(process.ready.BaseURL+"/api/v2/events/ingest", "application/json", strings.NewReader(`{}`))
 				if response != nil {
 					response.Body.Close()
 				}
@@ -331,7 +331,7 @@ func post(t *testing.T, endpoint, body string) {
 
 func assertIngestResponse(t *testing.T, baseURL string, status int, wantBody string) {
 	t.Helper()
-	response, err := http.Post(baseURL+"/api/events/ingest", "application/json", strings.NewReader(`{}`))
+	response, err := http.Post(baseURL+"/api/v2/events/ingest", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatalf("post ingest: %v", err)
 	}

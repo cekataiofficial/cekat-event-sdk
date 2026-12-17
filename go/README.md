@@ -37,23 +37,53 @@ if err != nil {
 log.Printf("accepted event %s: %s", ack.EventKey, ack.Message)
 ```
 
-The client exposes the common `UserRegistration`, `UserLogin`, `OrderCreated`, `FormSubmitted`, and `OrderPaid` methods. `FormSubmitted(ctx, event)` sends `event_key: "form_submitted"` with `is_common: true`. `OrderCreated(ctx, amount, currency, event)` and `OrderPaid(ctx, amount, currency, event)` require a finite `amount` and a nonblank `currency`, which are sent as the `amount` and `currency` properties; do not also put those keys in `Event.Properties`. They differ only in their event key. For an event definition not represented by a common method, use `CustomEvent(ctx, eventKey, event)`.
+The client exposes the predefined `UserRegistration`, `UserLogin` and `FormSubmitted` methods, `CustomEvent(ctx, eventKey, event)` for event definitions you created in Cekat, and the typed `Orders` and `Subscriptions` namespaces below. Events are sent to `POST /api/v2/events/ingest`.
+
+## Orders and subscriptions
+
+Order and subscription events have a typed contract that Cekat checks. Send one event per real-world fact:
+
+| Situation | Call |
+| --- | --- |
+| Order placed, paid later (transfer, VA, COD) | `Orders.Created`, then `Orders.Paid` |
+| Order paid at checkout | `Orders.Paid` |
+| Unpaid order expires or is cancelled | `Orders.Canceled` |
+| Full or partial refund | `Orders.Refunded` (one per refund, with its own `RefundID`) |
+| Subscription paid at signup | `Orders.Paid` with `PurchaseType: cekat.PurchaseSubscriptionNew`, `SubscriptionID`, `BillingInterval` |
+| Renewal charge | `Orders.Paid` with `PurchaseType: cekat.PurchaseSubscriptionRenewal` and a new `OrderID` |
+| Free trial starts (nothing paid) | `Subscriptions.Started` with `IsTrial: true` |
+| Plan upgrade or downgrade | `Subscriptions.Changed`; a proration charge is `Orders.Paid` with `cekat.PurchaseSubscriptionChange` |
+| Subscription cancelled | `Subscriptions.Canceled` (`EndsAt` for cancel at period end) |
+| Credit top-up | `Orders.Paid` with `PurchaseType: cekat.PurchaseTopUp`; credits as `Items[].Quantity` |
+| Free order (100% coupon) | `Orders.Paid` with `Amount: 0` |
+
+```go
+ack, err := client.Orders.Paid(ctx, cekat.Order{
+    OrderID: "INV-10977", Amount: 2235000, Currency: "IDR",
+    PurchaseType: cekat.PurchaseOneTime, SalesChannel: cekat.ChannelWebsite, PaymentMethod: cekat.PaymentQRIS,
+    DiscountAmount: 100000, ShippingAmount: 15000,
+    Items: []cekat.Item{
+        {ProductID: "SKU-01", Name: "Kelas Bisnis Online", Quantity: 1, Price: 1110000},
+        {ProductID: "SKU-07", Name: "Template Pack", Variant: "Pro", Quantity: 2, Price: 605000},
+    },
+}, cekat.Event{
+    Email:      "maya.p@example.com",
+    OccurredAt: paidAt,
+    Properties: map[string]any{"outlet_name": "Jakarta"}, // extra data, kept as sent
+})
+```
+
+Amounts are numbers in major units (`150000` for Rp150.000, `12.5` for $12.50). `Amount` is always sent on `Created`, `Paid` and `Refunded`, so `0` records a free order. The SDK checks only that the required fields are present (`OrderID` and `Currency`; `RefundID` on refunds; `SubscriptionID` and `Plan` or `PlanID` on subscription starts and changes); Cekat checks everything else and answers a `*cekat.ContractError` listing every invalid property. Enum constants such as `cekat.PurchaseOneTime` are provided, but any string is accepted. `Event.Properties` must not repeat a typed field.
+
+Cekat derives the event ID of these events from `OrderID`, `RefundID` or `SubscriptionID`, so sending the same order twice, or a retry after a lost response, is acknowledged with `ack.Duplicate == true` and stored once. `ack.EventID` is that ID; `ack.Warnings` lists remarks such as a missing recommended field.
 
 `Acknowledgement` means the API accepted the event for asynchronous processing. It does **not** confirm durable storage, identity resolution, delivery completion, or analytics availability. Queue acknowledgement is not end-to-end delivery confirmation.
 
 `Properties` are encoded with `encoding/json`, so `time.Time`, `uuid.UUID`, pointers, structs, `json.RawMessage`, and other `json.Marshaler` values use their normal JSON form. Values that cannot be encoded (channels, functions, `NaN`) and integers outside ±(2^53−1) return a `ValidationError` before any request is sent.
 
-## Event IDs and timestamps
+## Timestamps
 
-Every event carries an `event_id` and an `occurred_at` timestamp. When `Event.EventID` is blank the SDK generates a random UUID, and when `Event.OccurredAt` is zero it uses the time of the call. Both are fixed before the first attempt and reused by every retry, so Cekat can recognize retried deliveries of the same event. Supply your own `EventID` (for example an order or webhook delivery ID) when your application may submit the same business event more than once:
-
-```go
-_, err := client.OrderPaid(ctx, order.Total, order.Currency, cekat.Event{
-    Email:      order.CustomerEmail,
-    EventID:    "order-paid-" + order.ID,
-    OccurredAt: order.PaidAt,
-})
-```
+Every event carries an `occurred_at` timestamp: `Event.OccurredAt`, or the time of the call when it is zero. It is fixed before the first attempt and reused by every retry. Cekat accepts it within the last 24 hours and at most 1 hour ahead. The SDK sends no `event_id`: Cekat assigns it and returns it as `ack.EventID`.
 
 ## Stripe metadata composition
 
@@ -91,7 +121,7 @@ Pass the request context (or another explicitly bounded context) to submission m
 ctx := cekat.WithVisitorID(r.Context(), "visitor-123")
 ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 defer cancel()
-_, err := client.OrderCreated(ctx, 125000, "IDR", cekat.Event{Email: "person@example.com"})
+_, err := client.Orders.Created(ctx, cekat.Order{OrderID: "INV-1", Amount: 125000, Currency: "IDR"}, cekat.Event{Email: "person@example.com"})
 if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
     // The caller cancelled or its deadline elapsed; do not assume delivery.
 }
@@ -142,19 +172,29 @@ Pass the context that carries the visitor ID:
 | Echo | `c.Request().Context()` |
 | Fiber | `c.Context()` — **not** `c`. |
 
+## Upgrading from 0.4
+
+See [docs/migration-1.0.md](../docs/migration-1.0.md).
+
 ## Errors, cancellation, and retries
 
 Use `errors.As` to handle typed SDK failures and preserve the original error for logs and diagnostics:
 
 ```go
-ack, err := client.OrderPaid(ctx, 125000, "IDR", event)
+ack, err := client.Orders.Paid(ctx, order, event)
 if err != nil {
     var authErr *cekat.AuthenticationError
+    var contractErr *cekat.ContractError
     var apiErr *cekat.APIError
     var transportErr *cekat.TransportError
     switch {
     case errors.As(err, &authErr):
         return fmt.Errorf("check access token: %w", err)
+    case errors.As(err, &contractErr):
+        for _, issue := range contractErr.Errors {
+            log.Printf("%s: %s (%s)", issue.Property, issue.Message, issue.Code) // e.g. items[1].price
+        }
+        return err
     case errors.As(err, &apiErr):
         return fmt.Errorf("Cekat rejected the event (%d): %w", apiErr.StatusCode, err)
     case errors.As(err, &transportErr):
@@ -167,11 +207,11 @@ if err != nil {
 _ = ack
 ```
 
-`ValidationError` reports invalid construction options or event input. `AuthenticationError` is HTTP 401, `EventDefinitionNotFoundError` is HTTP 404, `APIError` represents other non-success HTTP responses, `TransportError` represents a request failure before a response, and `ResponseDecodeError` reports an invalid HTTP 200 envelope or a 200 whose body could not be read. Status and decode errors retain bounded response bytes; transport and decode errors unwrap their causes. Caller cancellation returns the context's own error (`context.Canceled` or `context.DeadlineExceeded`).
+`ValidationError` reports invalid construction options or event input. `AuthenticationError` is HTTP 401, `EventDefinitionNotFoundError` is HTTP 404, `ContractError` is HTTP 422 with the invalid properties in `Errors`, `APIError` represents other non-success HTTP responses, `TransportError` represents a request failure before a response, and `ResponseDecodeError` reports an invalid success envelope or a 2xx whose body could not be read. Status and decode errors retain bounded response bytes; transport and decode errors unwrap their causes. Caller cancellation returns the context's own error (`context.Canceled` or `context.DeadlineExceeded`).
 
-Transport failures, per-attempt timeouts, and HTTP 429, 500, 502, 503, and 504 are retried. Other statuses, including 400, 401, and 404, are not. Retry delay uses capped exponential full jitter (up to 100ms, 200ms, 400ms, 800ms, then 1s) and respects context cancellation. A valid `Retry-After` header raises the delay to the server's value; if the server asks for more than 5 seconds, the SDK returns the error immediately instead of blocking. A received 200 is never retried, even if its body cannot be read, because the event was already accepted.
+Transport failures, per-attempt timeouts, and HTTP 429, 500, 502, 503, and 504 are retried. Other statuses, including 400, 401, 404 and 422, are not. Retry delay uses capped exponential full jitter (up to 100ms, 200ms, 400ms, 800ms, then 1s) and respects context cancellation. A valid `Retry-After` header raises the delay to the server's value; if the server asks for more than 5 seconds, the SDK returns the error immediately instead of blocking. A received 2xx is never retried, even if its body cannot be read, because the event was already accepted.
 
-A retry can create a **duplicate** event when the first attempt reached the server: `DeliveryOutcomeUnknown` signals that the service may have received the request even though the client saw no response. Retries reuse the same `event_id` so the server can recognize duplicates, but the SDK does not guarantee server-side deduplication. Choose retry counts according to your duplicate tolerance.
+A retry can create a **duplicate** event when the first attempt reached the server: `DeliveryOutcomeUnknown` signals that the service may have received the request even though the client saw no response. For order and subscription events this is harmless: Cekat derives their ID from the natural key and acknowledges the repeat as a duplicate. Other events get a new ID per request, so choose retry counts according to your duplicate tolerance.
 
 ## Configuration
 
@@ -179,4 +219,4 @@ A retry can create a **duplicate** event when the first attempt reached the serv
 
 ## Local package preparation
 
-`./scripts/package --version 0.4.0 --output /absolute/empty-directory` runs tests and vet for every module, then creates a deterministic Git-tracked source archive for each publishable module (the core and each `middleware/*` adapter) plus a SHA-256 manifest. The modules are served from `golang.cekat.ai/event-sdk`, where each module path has its own `go-import` meta tag pointing at that module's directory in the `cekataiofficial/cekat-event-sdk` repository (`go` for the core, `go/middleware/gin` for the Gin adapter), so release tags carry the full directory prefix: `go/v0.4.0` for the core and `go/middleware/gin/v0.4.0` for an adapter. The adapters' `replace` directives only affect local development. It does not publish, sign, create tags, or push changes. Releases run from the repository's `release-go.yml` workflow: a release owner pushes the core tag `go/vX.Y.Z`, and the workflow verifies the commit, creates the adapter tags, and publishes a GitHub Release for each module. See the root release checklist.
+`./scripts/package --version 1.0.0 --output /absolute/empty-directory` runs tests and vet for every module, then creates a deterministic Git-tracked source archive for each publishable module (the core and each `middleware/*` adapter) plus a SHA-256 manifest. The modules are served from `golang.cekat.ai/event-sdk`, where each module path has its own `go-import` meta tag pointing at that module's directory in the `cekataiofficial/cekat-event-sdk` repository (`go` for the core, `go/middleware/gin` for the Gin adapter), so release tags carry the full directory prefix: `go/v1.0.0` for the core and `go/middleware/gin/v1.0.0` for an adapter. The adapters' `replace` directives only affect local development. It does not publish, sign, create tags, or push changes. Releases run from the repository's `release-go.yml` workflow: a release owner pushes the core tag `go/vX.Y.Z`, and the workflow verifies the commit, creates the adapter tags, and publishes a GitHub Release for each module. See the root release checklist.

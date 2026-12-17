@@ -1,0 +1,36 @@
+{
+  "schema_version": 2,
+  "id": "request-v2-subscription-changed",
+  "description": "subscription_changed records a plan change.",
+  "kind": "request",
+  "operation": {
+    "name": "subscription_changed",
+    "input": {
+      "subscription_id": "SUB-3381",
+      "plan_id": "pro-yearly",
+      "previous_plan_id": "pro-monthly",
+      "change_type": "upgrade"
+    },
+    "event": {
+      "email": "buyer@example.com"
+    }
+  },
+  "expect": {
+    "result": "acknowledgement",
+    "attempts": 1,
+    "request": {
+      "path": "/api/v2/events/ingest",
+      "authorization": "Bearer conformance-token",
+      "payload": {
+        "event_key": "subscription_changed",
+        "email": "buyer@example.com",
+        "properties": {
+          "subscription_id": "SUB-3381",
+          "plan_id": "pro-yearly",
+          "previous_plan_id": "pro-monthly",
+          "change_type": "upgrade"
+        }
+      }
+    }
+  }
+}

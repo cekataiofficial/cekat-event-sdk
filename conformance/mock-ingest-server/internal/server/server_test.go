@@ -28,7 +28,7 @@ func TestRoutesRejectWrongMethodsAndUnknownPaths(t *testing.T) {
 		{http.MethodGet, "/__control/reset", http.MethodPost},
 		{http.MethodGet, "/__control/responses", http.MethodPost},
 		{http.MethodPost, "/__control/requests", http.MethodGet},
-		{http.MethodGet, "/api/events/ingest", http.MethodPost},
+		{http.MethodGet, "/api/v2/events/ingest", http.MethodPost},
 	} {
 		req, err := http.NewRequest(tc.method, srv.URL+tc.path, nil)
 		if err != nil {
@@ -60,9 +60,9 @@ func TestControlResetReplaceAndStrictResponseDecoding(t *testing.T) {
 	defer srv.Close()
 
 	postJSON(t, srv.URL+"/__control/responses", `{"responses":[{"status":201,"headers":{"X-First":"yes"},"body":"first"},{"status":202,"body":"second"}]}`, http.StatusNoContent)
-	postJSON(t, srv.URL+"/api/events/ingest", `{"before":true}`, http.StatusCreated)
+	postJSON(t, srv.URL+"/api/v2/events/ingest", `{"before":true}`, http.StatusCreated)
 	postJSON(t, srv.URL+"/__control/responses", `{"responses":[{"status":203,"body":"replacement"}]}`, http.StatusNoContent)
-	postJSON(t, srv.URL+"/api/events/ingest", `{}`, http.StatusNonAuthoritativeInfo)
+	postJSON(t, srv.URL+"/api/v2/events/ingest", `{}`, http.StatusNonAuthoritativeInfo)
 
 	requests := journal(t, srv.URL)
 	if len(requests.Requests) != 2 {
@@ -74,7 +74,7 @@ func TestControlResetReplaceAndStrictResponseDecoding(t *testing.T) {
 	if got := journal(t, srv.URL); len(got.Requests) != 0 {
 		t.Fatalf("reset journal = %#v, want no requests", got.Requests)
 	}
-	postJSON(t, srv.URL+"/api/events/ingest", `{}`, http.StatusOK)
+	postJSON(t, srv.URL+"/api/v2/events/ingest", `{}`, http.StatusOK)
 
 	for _, body := range []string{
 		`{}`,
@@ -141,7 +141,7 @@ func TestQueuedResponseValidationRejectsProhibitedHeaderControlsAndDurationOverf
 				t.Fatalf("invalid queue response = (%d, %q, %q), want (400, application/json, static error)", response.StatusCode, response.Header.Get("Content-Type"), gotBody)
 			}
 
-			postJSON(t, srv.URL+"/api/events/ingest", `{}`, http.StatusCreated)
+			postJSON(t, srv.URL+"/api/v2/events/ingest", `{}`, http.StatusCreated)
 			if requests := journal(t, srv.URL).Requests; len(requests) != 1 {
 				t.Fatalf("rejected queue input journaled or consumed queue: %#v", requests)
 			}
@@ -153,7 +153,7 @@ func TestQueuedResponseValidationRejectsProhibitedHeaderControlsAndDurationOverf
 		defer srv.Close()
 
 		postJSON(t, srv.URL+"/__control/responses", `{"responses":[{"status":200,"headers":{"X-Test":"one\ttwo"},"body":"ok"}]}`, http.StatusNoContent)
-		response := rawPost(t, srv.URL+"/api/events/ingest", `{}`)
+		response := rawPost(t, srv.URL+"/api/v2/events/ingest", `{}`)
 		response.Body.Close()
 		if got := response.Header.Get("X-Test"); got != "one\ttwo" {
 			t.Fatalf("queued HTAB header = %q, want %q", got, "one\ttwo")
@@ -167,7 +167,7 @@ func TestIngestJournalsUnchangedBodyNormalizedHeadersAndFIFO(t *testing.T) {
 
 	postJSON(t, srv.URL+"/__control/responses", `{"responses":[{"status":201,"headers":{"X-Reply":"one"},"body":"first"},{"status":202,"body":"second"}]}`, http.StatusNoContent)
 	body := `{"event_key":"same bytes \u2603"}`
-	request, err := http.NewRequest(http.MethodPost, srv.URL+"/api/events/ingest", strings.NewReader(body))
+	request, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/events/ingest", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,14 +182,14 @@ func TestIngestJournalsUnchangedBodyNormalizedHeadersAndFIFO(t *testing.T) {
 	if response.StatusCode != http.StatusCreated || string(gotBody) != "first" || response.Header.Get("X-Reply") != "one" {
 		t.Fatalf("first response = (%d, %q, %#v)", response.StatusCode, gotBody, response.Header)
 	}
-	postJSON(t, srv.URL+"/api/events/ingest", "{}", http.StatusAccepted)
+	postJSON(t, srv.URL+"/api/v2/events/ingest", "{}", http.StatusAccepted)
 
 	got := journal(t, srv.URL)
 	if len(got.Requests) != 2 {
 		t.Fatalf("journal length = %d, want 2", len(got.Requests))
 	}
 	first := got.Requests[0]
-	if first.Sequence != 1 || first.Method != http.MethodPost || first.Path != "/api/events/ingest" || first.Body != body {
+	if first.Sequence != 1 || first.Method != http.MethodPost || first.Path != "/api/v2/events/ingest" || first.Body != body {
 		t.Fatalf("first journal request = %#v", first)
 	}
 	if values := first.Headers["x-multi"]; !equalStrings(values, []string{"first", "second", "third"}) {
@@ -207,7 +207,7 @@ func TestDelayedIngestStopsWhenClientCancelsAfterJournaling(t *testing.T) {
 	defer srv.Close()
 
 	postJSON(t, srv.URL+"/__control/responses", `{"responses":[{"status":200,"body":"late","delay_ms":500}]}`, http.StatusNoContent)
-	request, err := http.NewRequest(http.MethodPost, srv.URL+"/api/events/ingest", strings.NewReader(`{}`))
+	request, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/events/ingest", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestEmptyQueueDelayAndDisconnectAfterJournal(t *testing.T) {
 	srv := httptest.NewServer(New(state.New()))
 	defer srv.Close()
 
-	response := rawPost(t, srv.URL+"/api/events/ingest", `{}`)
+	response := rawPost(t, srv.URL+"/api/v2/events/ingest", `{}`)
 	defaultBody, _ := io.ReadAll(response.Body)
 	response.Body.Close()
 	const wantDefault = `{"success":true,"data":{"success":true,"message":"accepted","event_key":"conformance_default","validated_properties":[]}}`
@@ -243,13 +243,13 @@ func TestEmptyQueueDelayAndDisconnectAfterJournal(t *testing.T) {
 
 	postJSON(t, srv.URL+"/__control/responses", `{"responses":[{"status":200,"body":"slow","delay_ms":40}]}`, http.StatusNoContent)
 	start := time.Now()
-	postJSON(t, srv.URL+"/api/events/ingest", `{}`, http.StatusOK)
+	postJSON(t, srv.URL+"/api/v2/events/ingest", `{}`, http.StatusOK)
 	if elapsed := time.Since(start); elapsed < 40*time.Millisecond {
 		t.Fatalf("response delay = %s, want at least 40ms", elapsed)
 	}
 
 	postJSON(t, srv.URL+"/__control/responses", `{"responses":[{"disconnect_before_headers":true,"body":""}]}`, http.StatusNoContent)
-	disconnected, err := http.Post(srv.URL+"/api/events/ingest", "application/json", strings.NewReader(`{}`))
+	disconnected, err := http.Post(srv.URL+"/api/v2/events/ingest", "application/json", strings.NewReader(`{}`))
 	if disconnected != nil {
 		disconnected.Body.Close()
 	}
@@ -270,7 +270,7 @@ func TestDisconnectAfterHeadersSendsStatusThenInterruptsBody(t *testing.T) {
 	defer srv.Close()
 
 	postJSON(t, srv.URL+"/__control/responses", `{"responses":[{"status":200,"headers":{"Content-Type":"application/json","Retry-After":"1"},"body":"{\"success\":tr","disconnect_after_headers":true}]}`, http.StatusNoContent)
-	response, err := http.Post(srv.URL+"/api/events/ingest", "application/json", strings.NewReader(`{}`))
+	response, err := http.Post(srv.URL+"/api/v2/events/ingest", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatalf("interrupted response headers were not received: %v", err)
 	}

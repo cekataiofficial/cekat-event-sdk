@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "validation-properties-runtime-object",
   "description": "The runtime_object runtime properties recipe fails locally before any request.",
   "kind": "validation",

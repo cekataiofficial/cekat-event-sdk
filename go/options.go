@@ -54,7 +54,10 @@ func New(accessToken string, options ...Option) (*Client, error) {
 	if err := validateConfig(&cfg); err != nil {
 		return nil, err
 	}
-	return &Client{accessToken: accessToken, config: cfg}, nil
+	client := &Client{accessToken: accessToken, config: cfg}
+	client.Orders = &Orders{client: client}
+	client.Subscriptions = &Subscriptions{client: client}
+	return client, nil
 }
 
 // WithBaseURL sets the HTTP(S) origin used for Cekat requests.
