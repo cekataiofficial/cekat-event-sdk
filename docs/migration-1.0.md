@@ -2,7 +2,7 @@
 
 SDK 1.0 sends events to `POST /api/v2/events/ingest`, where order and subscription events have a typed contract that Cekat checks. SDK 0.x keeps working against `POST /api/events/ingest`; nothing breaks if you stay on 0.x, but 0.x order events are stored as unvalidated (`contract_version: 0`) and are not deduplicated.
 
-Go is the first SDK on 1.0. Node.js and Bun, Python, PHP, Java, .NET and Ruby follow the same contract in their own 1.0 releases.
+Every SDK (Go, Node.js and Bun, Python, PHP, Java, .NET and Ruby) follows the same 1.0 contract; the Go example below shows the shape, and each language README shows its own spelling.
 
 ## What changes
 

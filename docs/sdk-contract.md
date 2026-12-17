@@ -69,9 +69,15 @@ Order and subscription inputs are typed. The SDK sends every set field as a prop
 
 | SDK | Orders | Subscriptions | Form submitted | Custom event |
 | --- | --- | --- | --- | --- |
-| [Go](../go/README.md) 1.0 | `client.Orders.Paid(ctx, cekat.Order{...}, event)` (also `Created`, `Canceled`, `Refunded`) | `client.Subscriptions.Started(ctx, cekat.Subscription{...}, event)` (also `Changed`, `Canceled`) | `client.FormSubmitted(ctx, event)` | `client.CustomEvent(ctx, key, event)` |
+| [Go](../go/README.md) | `client.Orders.Paid(ctx, cekat.Order{...}, event)` (also `Created`, `Canceled`, `Refunded`) | `client.Subscriptions.Started(ctx, cekat.Subscription{...}, event)` (also `Changed`, `Canceled`) | `client.FormSubmitted(ctx, event)` | `client.CustomEvent(ctx, key, event)` |
+| [Node.js and Bun](../node/README.md) | `await client.orders.paid({ orderId, ... }, event)` | `await client.subscriptions.started({ subscriptionId, ... }, event)` | `client.formSubmitted(event)` | `client.customEvent(key, event)` |
+| [Python](../python/README.md) | `client.orders.paid(Order(order_id=..., ...), event)` | `client.subscriptions.started(Subscription(subscription_id=..., ...), event)` | `client.form_submitted(event)` | `client.custom_event(key, event)` |
+| [PHP](../php/README.md) | `$client->orders->paid(new Order(orderId: ...), $event)` | `$client->subscriptions->started(new Subscription(subscriptionId: ...), $event)` | `$client->formSubmitted($event)` | `$client->customEvent($key, $event)` |
+| [Java](../java/README.md) | `client.orders().paid(Order.builder()...build(), event)` | `client.subscriptions().started(Subscription.builder()...build(), event)` | `client.formSubmitted(event)` | `client.customEvent(key, event)` |
+| [.NET](../dotnet/README.md) | `await client.Orders.PaidAsync(new Order { OrderId = ... }, input)` | `await client.Subscriptions.StartedAsync(new Subscription { SubscriptionId = ... }, input)` | `client.FormSubmittedAsync(input)` | `client.CustomEventAsync(key, input)` |
+| [Ruby](../ruby/README.md) | `client.orders.paid(Order.new(order_id: ...), **event)` | `client.subscriptions.started(Subscription.new(subscription_id: ...), **event)` | `client.form_submitted(**event)` | `client.custom_event(key, **event)` |
 
-Node.js and Bun, Python, PHP, Java, .NET and Ruby are still on the 0.x contract (`orderCreated(amount, currency, event)` and `orderPaid(amount, currency, event)` against `/api/events/ingest`) until their 1.0 release.
+Every SDK above is 1.0. Languages that can tell an unset number from zero (all but Go) also require `amount` on order created, paid and refunded; Go sends its zero value. SDK 0.x (`orderCreated(amount, currency, event)` and `orderPaid(amount, currency, event)` against `/api/events/ingest`) keeps working until you upgrade.
 
 Asynchronous APIs report invalid input through their normal error channel (a rejected promise, a faulted task, an error when awaited), never by throwing synchronously.
 

@@ -51,7 +51,7 @@ _, err = client.CustomEvent(r.Context(), "webinar_joined", cekat.Event{
 })
 ```
 
-The Go SDK 1.0 sends to `/api/v2/events/ingest` with typed order and subscription events; the other SDKs are still 0.x until their 1.0 release. See [migrating to 1.0](docs/migration-1.0.md).
+Every SDK 1.0 sends to `/api/v2/events/ingest` with typed order and subscription events. See [migrating to 1.0](docs/migration-1.0.md).
 
 **Middleware** (pass the request's context to the client, as shown)
 
