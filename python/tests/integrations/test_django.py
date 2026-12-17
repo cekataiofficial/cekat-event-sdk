@@ -27,7 +27,7 @@ from django.test import AsyncRequestFactory, RequestFactory
 from django.test import Client as DjangoClient
 from django.urls import path
 
-from cekat_event_sdk import Client, Event, current_visitor_id, visitor_scope
+from cekat_event_sdk import Client, Event, Order, current_visitor_id, visitor_scope
 from cekat_event_sdk.integrations.django import DjangoVisitorMiddleware
 from tests.support import recording
 
@@ -41,8 +41,9 @@ sdk = Client(
 
 def checkout(request: HttpRequest) -> JsonResponse:
     order = json.loads(request.body)
-    ack = sdk.order_paid(
-        order["amount"], order["currency"], Event(email=order["email"], properties={"order_id": order["id"]})
+    ack = sdk.orders.paid(
+        Order(order_id=order["id"], amount=order["amount"], currency=order["currency"]),
+        Event(email=order["email"]),
     )
     return JsonResponse({"visitor": current_visitor_id(), "event_key": ack.event_key})
 

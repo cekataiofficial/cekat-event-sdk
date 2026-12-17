@@ -12,7 +12,7 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse, StreamingResponse
 from starlette.routing import Route
 
-from cekat_event_sdk import AsyncClient, Event, current_visitor_id, visitor_scope
+from cekat_event_sdk import AsyncClient, Event, Order, current_visitor_id, visitor_scope
 from cekat_event_sdk.integrations.asgi import VisitorMiddleware
 from tests.support import ok, payload
 
@@ -112,7 +112,10 @@ async def test_starlette_streaming_and_sdk_call() -> None:
     async def checkout(request: Request) -> PlainTextResponse:
         order = await request.json()
         await asyncio.sleep(0)
-        await client.order_paid(order["amount"], order["currency"], Event(email=order["email"]))
+        await client.orders.paid(
+            Order(order_id="o-1", amount=order["amount"], currency=order["currency"]),
+            Event(email=order["email"]),
+        )
         return PlainTextResponse(current_visitor_id() or "none")
 
     async def stream(request: Request) -> StreamingResponse:
@@ -136,7 +139,7 @@ async def test_starlette_streaming_and_sdk_call() -> None:
         streamed = await http.get("/stream", headers={"X-Cekat-Visitor-ID": "sv"})
     assert response.text == "cv"
     assert sent[0]["visitor_id"] == "cv"
-    assert sent[0]["properties"] == {"amount": 5, "currency": "IDR"}
+    assert sent[0]["properties"] == {"order_id": "o-1", "amount": 5, "currency": "IDR"}
     assert streamed.text == "svsv"
 
 
@@ -149,7 +152,9 @@ async def test_fastapi_dependency_free_usage() -> None:
 
     @app.post("/paid")
     async def paid(order: dict[str, Any]) -> dict[str, Any]:
-        ack = await client.order_paid(order["amount"], "USD", Event(email=order["email"]))
+        ack = await client.orders.paid(
+            Order(order_id="o-1", amount=order["amount"], currency="USD"), Event(email=order["email"])
+        )
         return {"event_key": ack.event_key, "visitor": current_visitor_id()}
 
     async with httpx.AsyncClient(

@@ -9,7 +9,9 @@ from cekat_event_sdk import (
     ApiError,
     AsyncClient,
     Event,
+    Order,
     ResponseDecodeError,
+    Subscription,
     TransportError,
     ValidationError,
     visitor_scope,
@@ -47,17 +49,24 @@ class Harness:
 
 @pytest.mark.asyncio
 async def test_async_methods_mirror_sync_payloads() -> None:
-    harness = Harness(ok("order_paid"), ok("user_login"), ok("form_submitted"), ok("custom"))
-    await harness.sdk.order_paid(10, "USD", Event(email="a"))
+    harness = Harness(
+        ok("order_paid"), ok("user_login"), ok("form_submitted"), ok("custom"), ok("subscription_started")
+    )
+    await harness.sdk.orders.paid(Order(order_id="o", amount=10, currency="USD"), Event(email="a"))
     with visitor_scope("v"):
         await harness.sdk.user_login(Event(email="a"))
     await harness.sdk.form_submitted(Event(email="a"))
     await harness.sdk.custom_event("custom", Event(email="a"))
+    await harness.sdk.subscriptions.started(
+        Subscription(subscription_id="s", plan="Pro", is_trial=True), Event(email="a")
+    )
     bodies = [payload(request) for request in harness.requests]
-    assert bodies[0]["properties"] == {"amount": 10, "currency": "USD"}
-    assert (bodies[1]["is_common"], bodies[1]["visitor_id"]) == (True, "v")
-    assert (bodies[2]["event_key"], bodies[2]["is_common"]) == ("form_submitted", True)
-    assert bodies[3]["is_common"] is False
+    assert bodies[0]["properties"] == {"order_id": "o", "amount": 10, "currency": "USD"}
+    assert bodies[1]["visitor_id"] == "v"
+    assert bodies[2]["event_key"] == "form_submitted"
+    assert bodies[3]["event_key"] == "custom"
+    assert bodies[4]["properties"] == {"subscription_id": "s", "plan": "Pro", "is_trial": True}
+    assert all("is_common" not in body and "event_id" not in body for body in bodies)
 
 
 @pytest.mark.asyncio

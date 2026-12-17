@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import ClassVar
 
+from .models import Issue
+
 
 class CekatError(Exception):
     """Base class for every SDK error."""
@@ -21,7 +23,7 @@ class ValidationError(CekatError):
 
 
 class HttpError(CekatError):
-    """Cekat returned a non-200 response; the delivery outcome is known."""
+    """Cekat returned a non-2xx response; the delivery outcome is known."""
 
     def __init__(
         self, *, status_code: int, message: str, code: str | None, raw_body: bytes, attempts: int
@@ -45,8 +47,30 @@ class EventDefinitionNotFoundError(HttpError):
     """HTTP 404: the tenant has no definition for the event key."""
 
 
+class ContractError(HttpError):
+    """HTTP 422: the event breaks its contract. Nothing was stored; fix the data and send again.
+
+    ``errors`` lists every invalid property in the order Cekat reported them.
+    """
+
+    def __init__(
+        self,
+        *,
+        status_code: int,
+        message: str,
+        code: str | None,
+        raw_body: bytes,
+        attempts: int,
+        errors: tuple[Issue, ...] = (),
+    ) -> None:
+        super().__init__(
+            status_code=status_code, message=message, code=code, raw_body=raw_body, attempts=attempts
+        )
+        self.errors = errors
+
+
 class ApiError(HttpError):
-    """Any other non-200 response, including exhausted retryable statuses."""
+    """Any other non-2xx response, including exhausted retryable statuses."""
 
 
 class TransportError(CekatError):
@@ -67,13 +91,19 @@ class TransportError(CekatError):
 
 
 class ResponseDecodeError(CekatError):
-    """HTTP 200 whose body was invalid, over 65,536 bytes, or unreadable. The event was received."""
+    """A 2xx whose body was invalid, over 65,536 bytes, or unreadable. The event was received."""
 
     def __init__(
-        self, message: str, *, raw_body: bytes, attempts: int, cause: BaseException | None = None
+        self,
+        message: str,
+        *,
+        raw_body: bytes,
+        attempts: int,
+        cause: BaseException | None = None,
+        status_code: int = 200,
     ) -> None:
         super().__init__(message)
-        self.status_code = 200
+        self.status_code = status_code
         self.raw_body = bytes(raw_body)
         self.attempts = attempts
         self.cause = cause

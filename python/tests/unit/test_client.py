@@ -10,9 +10,13 @@ from cekat_event_sdk import (
     ApiError,
     AuthenticationError,
     Client,
+    ContractError,
     Event,
     EventDefinitionNotFoundError,
+    Item,
+    Order,
     ResponseDecodeError,
+    Subscription,
     TransportError,
     ValidationError,
     visitor_scope,
@@ -49,41 +53,71 @@ class Harness:
         return item
 
 
-def test_common_method_sends_expected_request() -> None:
+def test_order_paid_sends_expected_request() -> None:
     harness = Harness(ok("order_paid"))
-    ack = harness.sdk.order_paid(125.75, "IDR", Event(email=" a@example.test ", properties={"n": 1}))
+    order = Order(
+        order_id="INV-1",
+        amount=125.75,
+        currency="IDR",
+        items=[Item(product_id="p", name="n", quantity=1, price=125.75)],
+    )
+    ack = harness.sdk.orders.paid(order, Event(email=" a@example.test ", properties={"n": 1}))
     assert ack.event_key == "order_paid"
     (request,) = harness.requests
     assert request.method == "POST"
-    assert str(request.url) == "https://example.test/api/events/ingest"
+    assert str(request.url) == "https://example.test/api/v2/events/ingest"
     assert request.headers["authorization"] == f"Bearer {TOKEN}"
     assert request.headers["content-type"] == "application/json"
     assert request.headers.get_list("user-agent") == [
-        f"cekat-event-sdk-python/0.4.0 python/{platform.python_version()}"
+        f"cekat-event-sdk-python/1.0.0 python/{platform.python_version()}"
     ]
     body = payload(request)
     assert body["email"] == " a@example.test "
-    assert body["is_common"] is True
-    assert body["properties"] == {"n": 1, "amount": 125.75, "currency": "IDR"}
+    assert "is_common" not in body
+    assert "event_id" not in body
+    assert body["properties"] == {
+        "n": 1,
+        "order_id": "INV-1",
+        "amount": 125.75,
+        "currency": "IDR",
+        "items": [{"product_id": "p", "name": "n", "quantity": 1, "price": 125.75}],
+    }
 
 
-@pytest.mark.parametrize(
-    ("method", "key", "is_common"),
-    [
-        ("user_registration", "user_registration", True),
-        ("user_login", "user_login", True),
-        ("order_created", "order_created", True),
-        ("form_submitted", "form_submitted", True),
-    ],
-)
-def test_fixed_key_methods(method: str, key: str, is_common: bool) -> None:
+@pytest.mark.parametrize("key", ["user_registration", "user_login", "form_submitted"])
+def test_fixed_key_methods(key: str) -> None:
     harness = Harness(ok(key))
-    if method == "order_created":
-        getattr(harness.sdk, method)(125.75, "IDR", Event(phone_number="+62"))
-    else:
-        getattr(harness.sdk, method)(Event(phone_number="+62"))
+    getattr(harness.sdk, key)(Event(phone_number="+62"))
     assert payload(harness.requests[0])["event_key"] == key
-    assert payload(harness.requests[0])["is_common"] is is_common
+
+
+def test_typed_methods_map_to_their_keys() -> None:
+    keys = [
+        "order_created",
+        "order_paid",
+        "order_canceled",
+        "order_refunded",
+        "subscription_started",
+        "subscription_changed",
+        "subscription_canceled",
+    ]
+    harness = Harness(*(ok(key) for key in keys))
+    order = Order(order_id="o", amount=1, currency="IDR", refund_id="r")
+    subscription = Subscription(subscription_id="s", plan_id="p")
+    event = Event(email="a")
+    harness.sdk.orders.created(order, event)
+    harness.sdk.orders.paid(order, event)
+    harness.sdk.orders.canceled(Order(order_id="o"), event)
+    harness.sdk.orders.refunded(order, event)
+    harness.sdk.subscriptions.started(subscription, event)
+    harness.sdk.subscriptions.changed(subscription, event)
+    harness.sdk.subscriptions.canceled(Subscription(subscription_id="s"), event)
+    assert [payload(request)["event_key"] for request in harness.requests] == keys
+    assert payload(harness.requests[4])["properties"] == {
+        "subscription_id": "s",
+        "plan_id": "p",
+        "is_trial": False,
+    }
 
 
 def test_custom_event_uses_ambient_visitor() -> None:
@@ -91,16 +125,58 @@ def test_custom_event_uses_ambient_visitor() -> None:
     with visitor_scope(" visitor "):
         harness.sdk.custom_event("signup_step", Event(email="a"))
     body = payload(harness.requests[0])
-    assert (body["event_key"], body["is_common"], body["visitor_id"]) == ("signup_step", False, "visitor")
+    assert (body["event_key"], body["visitor_id"]) == ("signup_step", "visitor")
+    assert "is_common" not in body
 
 
 def test_validation_fails_before_network() -> None:
     harness = Harness()
     with pytest.raises(ValidationError):
         harness.sdk.custom_event("k", Event())
+    with pytest.raises(ValidationError, match=r"order\.amount"):
+        harness.sdk.orders.paid(Order(order_id="o", amount=float("nan"), currency="IDR"), Event(email="a"))
+    with pytest.raises(ValidationError, match="order_paid requires amount"):
+        harness.sdk.orders.paid(Order(order_id="o", currency="IDR"), Event(email="a"))
+    with pytest.raises(ValidationError, match="order_refunded requires refund_id"):
+        harness.sdk.orders.refunded(Order(order_id="o", amount=1, currency="IDR"), Event(email="a"))
+    with pytest.raises(ValidationError, match='"order_id"'):
+        harness.sdk.orders.paid(
+            Order(order_id="o", amount=1, currency="IDR"), Event(email="a", properties={"order_id": "x"})
+        )
     with pytest.raises(ValidationError):
-        harness.sdk.order_paid(float("nan"), "IDR", Event(email="a"))
+        harness.sdk.orders.paid(Order(order_id="o", amount=1, currency="IDR"), Event())
     assert harness.requests == []
+
+
+def test_contract_violation_raises_contract_error_without_retry() -> None:
+    body = (
+        b'{"success":false,"error":"order_paid violates its contract: 1 invalid property",'
+        b'"code":"contract_violation","errors":[{"code":"missing_required","property":"order_id",'
+        b'"message":"order_id is required"},{"code":1}]}'
+    )
+    harness = Harness(httpx.Response(422, content=body))
+    with pytest.raises(ContractError) as caught:
+        harness.sdk.custom_event("order_paid", Event(email="a"))
+    error = caught.value
+    assert (error.status_code, error.code, error.attempts) == (422, "contract_violation", 1)
+    assert error.message == "order_paid violates its contract: 1 invalid property"
+    assert [(issue.code, issue.property) for issue in error.errors] == [("missing_required", "order_id")]
+    assert len(harness.requests) == 1
+
+
+def test_any_2xx_is_success_with_v2_acknowledgement_fields() -> None:
+    body = (
+        b'{"success":true,"data":{"success":true,"message":"dup","event_key":"order_paid",'
+        b'"validated_properties":[],"event_id":"evt-1","duplicate":true,"contract_version":1,'
+        b'"warnings":[{"code":"missing_recommended","property":"items","message":"items is recommended"}]}}'
+    )
+    harness = Harness(httpx.Response(202, content=body), httpx.Response(202, content=b"{"))
+    ack = harness.sdk.custom_event("order_paid", Event(email="a"))
+    assert (ack.event_id, ack.duplicate, ack.contract_version) == ("evt-1", True, 1)
+    assert [(issue.code, issue.property) for issue in ack.warnings] == [("missing_recommended", "items")]
+    with pytest.raises(ResponseDecodeError) as caught:
+        harness.sdk.custom_event("order_paid", Event(email="a"))
+    assert caught.value.status_code == 202
 
 
 @pytest.mark.parametrize("status", [429, 500, 502, 503, 504])

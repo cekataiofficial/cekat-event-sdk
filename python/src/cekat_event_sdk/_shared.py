@@ -15,7 +15,7 @@ from .validation import normalize_origin, validate_access_token, validate_retry_
 DEFAULT_BASE_URL = "https://t.cekat.ai"
 DEFAULT_TIMEOUT = 3.0
 DEFAULT_RETRY_COUNT = 2
-INGEST_PATH = "/api/events/ingest"
+INGEST_PATH = "/api/v2/events/ingest"
 USER_AGENT = f"cekat-event-sdk-python/{__version__} python/{platform.python_version()}"
 
 
