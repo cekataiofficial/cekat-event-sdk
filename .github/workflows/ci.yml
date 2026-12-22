@@ -51,7 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The core module's floor. Framework adapters require Go 1.25+ and run in "current".
+          # The core module's floor. Framework adapters require newer Go (up to 1.26) and run in "current".
           - profile: minimum
             go-version: '1.22.12'
             modules: . internal/conformance
@@ -192,7 +192,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - python-version: '3.10'
+          - python-version: '3.11'
             dependencies: lowest
           # Also runs Ruff, mypy, pip-audit, build, and twine check through scripts/package.
           - python-version: '3.14'
@@ -239,8 +239,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - sdk: '8.0'
-            test-framework: net8.0
           # Also runs the vulnerability audit and packs the NuGet packages through scripts/package.
           - sdk: '10.0'
             test-framework: net10.0
@@ -267,11 +265,7 @@ jobs:
           jq --arg version "$version" '.sdk = {version: $version, rollForward: "latestPatch"}' global.json > global.json.tmp
           mv global.json.tmp global.json
           dotnet --version
-      - name: Build and test
-        if: matrix.sdk == '8.0'
-        run: dotnet test Cekat.EventSdk.sln --configuration Release -p:TestTargetFramework=${{ matrix.test-framework }}
       - name: Build, test, audit, and pack
-        if: matrix.sdk == '10.0'
         run: scripts/package --version 1.0.0 --output "$RUNNER_TEMP/dotnet-package"
       - name: Shared conformance
         working-directory: .
@@ -415,10 +409,10 @@ jobs:
       matrix:
         include:
           - java-version: '17'
-            spring-boot: '4.0.8'
+            spring-boot: '4.0.11'
           # JDK 21+ also runs Checkstyle and SpotBugs through the static-analysis profile.
           - java-version: '25'
-            spring-boot: '4.1.1'
+            spring-boot: '4.1.4'
     defaults:
       run:
         working-directory: java

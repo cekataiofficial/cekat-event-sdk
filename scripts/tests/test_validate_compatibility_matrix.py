@@ -83,10 +83,10 @@ class DriftTest(unittest.TestCase):
         cases = [
             ("go/go.mod", "go 1.22", "go 1.23", "go/go.mod declares '1.23'"),
             ("node/package.json", '"bun": ">=1.2.5"', '"bun": ">=1.4.0"', "node/package.json declares '>=1.4.0'"),
-            ("python/pyproject.toml", 'requires-python = ">=3.10"', 'requires-python = ">=3.11"', "declares '>=3.11'"),
+            ("python/pyproject.toml", 'requires-python = ">=3.11"', 'requires-python = ">=3.12"', "declares '>=3.12'"),
             ("php/composer.json", '"php": "^8.2"', '"php": "^8.3"', "declares '\\^8.3'"),
             ("java/pom.xml", "<maven.compiler.release>17</maven.compiler.release>", "<maven.compiler.release>21</maven.compiler.release>", "declares '21'"),
-            ("dotnet/Directory.Build.props", "<TargetFramework>net8.0</TargetFramework>", "<TargetFramework>net10.0</TargetFramework>", "declares 'net10.0'"),
+            ("dotnet/Directory.Build.props", "<TargetFramework>net10.0</TargetFramework>", "<TargetFramework>net11.0</TargetFramework>", "declares 'net11.0'"),
             ("ruby/cekat-event-sdk.gemspec", 'required_ruby_version = ">= 3.3.0"', 'required_ruby_version = ">= 3.4.0"', "declares '>= 3.4.0'"),
         ]
         for relative, old, new, message in cases:
@@ -101,7 +101,7 @@ class DriftTest(unittest.TestCase):
         cases = [
             ("go-version: '1.22.12'", "go-version: '1.23.0'", "job 'go' has go-version \\['1.23.0', 'stable'\\]"),
             ("bun-version: ['1.2.5', '1.3.14', '1.4.2']", "bun-version: ['1.2.5', '1.4.2']", "job 'bun' has bun-version"),
-            ("spring-boot: '4.1.1'", "spring-boot: '4.1.2'", "job 'java' has spring-boot"),
+            ("spring-boot: '4.1.4'", "spring-boot: '4.1.2'", "job 'java' has spring-boot"),
             ("dependencies: symfony-6.4-floor", "dependencies: symfony-7.4-floor", "job 'php' has dependencies"),
         ]
         for old, new, message in cases:
@@ -113,7 +113,7 @@ class DriftTest(unittest.TestCase):
 
     def test_added_ci_row_is_detected(self) -> None:
         self.edit(".github/workflows/ci.yml", "          - python-version: '3.14'", "          - python-version: '3.12'\n            dependencies: highest\n          - python-version: '3.14'")
-        self.assertInvalid("job 'python' has python-version \\['3.10', '3.12', '3.14'\\]")
+        self.assertInvalid("job 'python' has python-version \\['3.11', '3.12', '3.14'\\]")
 
     def test_missing_job_or_matrix_is_reported(self) -> None:
         self.entry("go")["ci"][0]["job"] = "golang"
@@ -179,15 +179,15 @@ class DriftTest(unittest.TestCase):
         self.assertInvalid("not valid JSON")
 
     def test_time_gates(self) -> None:
-        self.matrix["verified_on"] = "2026-09-14"
+        self.matrix["verified_on"] = "2026-11-01"
         self.write_matrix()
-        _, warnings = matrix_validator.validate(self.matrix_path, self.root, as_of=dt.date(2026, 9, 14), max_age_days=30)
-        self.assertIn("python: CPython 3.10 reaches end of support on 2026-10 (47 days)", warnings)
-        self.assertIn("dotnet: .NET 8.0 reaches end of support on 2026-11-10 (57 days)", warnings)
+        _, warnings = matrix_validator.validate(self.matrix_path, self.root, as_of=dt.date(2026, 11, 1), max_age_days=30)
+        self.assertIn("php: PHP 8.2 reaches end of support on 2026-12-31 (60 days)", warnings)
+        self.assertIn("java: Spring Boot 4.0 reaches end of support on 2026-12-31 (60 days)", warnings)
 
-        self.assertInvalid("45 days old; recheck official sources", as_of=dt.date(2026, 10, 29), max_age_days=30)
-        self.assertInvalid("CPython 3.10 reached end of support on 2026-10", as_of=dt.date(2026, 11, 1))
-        self.assertInvalid("after --as-of", as_of=dt.date(2026, 9, 1))
+        self.assertInvalid("45 days old; recheck official sources", as_of=dt.date(2026, 12, 16), max_age_days=30)
+        self.assertInvalid("PHP 8.2 reached end of support on 2026-12-31", as_of=dt.date(2027, 1, 1))
+        self.assertInvalid("after --as-of", as_of=dt.date(2026, 10, 1))
         # Without --as-of, no time-based gate applies (ordinary CI never fails just because time passed).
         matrix_validator.validate(self.matrix_path, self.root)
 
@@ -196,10 +196,10 @@ class DriftTest(unittest.TestCase):
         ok = run()
         self.assertEqual(ok.returncode, 0, ok.stderr)
         self.assertIn("compatibility matrix valid: 7 languages", ok.stdout)
-        table = run("--as-of", "2026-09-14", "--markdown")
+        table = run("--as-of", "2026-12-22", "--markdown")
         self.assertEqual(table.returncode, 0, table.stderr)
-        self.assertIn("| python | CPython >=3.10 | 3.10.21 → 3.14.7 |", table.stdout)
-        self.assertIn("warning: ruby: Rails 8.0 reaches end of support on 2026-11-07", table.stderr)
+        self.assertIn("| python | CPython >=3.11 | 3.11.18 → 3.14.7 |", table.stdout)
+        self.assertIn("warning: php: PHP 8.2 reaches end of support on 2026-12-31", table.stderr)
         self.assertEqual(run("--max-age-days", "30").returncode, 2)
         self.assertEqual(run("--as-of", "2027-01-01").returncode, 1)
 

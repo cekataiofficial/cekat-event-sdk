@@ -19,6 +19,17 @@ Every SDK (Go, Node.js and Bun, Python, PHP, Java, .NET and Ruby) follows the sa
 | Retried or repeated orders were stored twice | Stored once; the repeat is acknowledged with `Duplicate: true` |
 | `occurred_at` any time | Accepted within the last 24 hours and up to 1 hour ahead; older events return 422 |
 
+## Platform requirements
+
+1.0 drops runtimes that reached end of support, and the Go adapters require framework versions with security fixes. On an older runtime, stay on 0.x or upgrade first.
+
+| SDK | 0.x | 1.0 |
+| --- | --- | --- |
+| Python | 3.10 or later | 3.11 or later |
+| .NET | .NET 8 or later | .NET 10 or later |
+| Go `middleware/echo` | Go 1.25, Echo v4.15.4 or later | Go 1.26, Echo v4.16.3 or later |
+| Go `middleware/chi` | Go 1.23, Chi v5.3.2 or later | Go 1.24, Chi v5.4.0 or later |
+
 ## Go
 
 ```go

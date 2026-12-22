@@ -14,9 +14,9 @@ Selected minimum Go: 1.22
 | Module | `go` directive | Tested framework version |
 | --- | --- | --- |
 | `golang.cekat.ai/event-sdk` (core and `middleware/nethttp`) | 1.22 | none; standard library only |
-| `.../middleware/chi` | 1.23 (from Chi v5.3.2) | Chi v5.3.2 |
+| `.../middleware/chi` | 1.24 (from Chi v5.4.0) | Chi v5.4.0 |
 | `.../middleware/gin` | 1.25.0 (from Gin v1.12.0) | Gin v1.12.0 |
-| `.../middleware/echo` | 1.25.0 (from Echo v4.15.4) | Echo v4.15.4 |
+| `.../middleware/echo` | 1.26.0 (from Echo v4.16.3) | Echo v4.16.3 |
 | `.../middleware/fiber` | 1.25.0 (from Fiber v3.5.0) | Fiber v3.5.0 |
 | `.../internal/conformance` (unpublished test runner) | 1.22 | jsonschema v6.0.1 |
 

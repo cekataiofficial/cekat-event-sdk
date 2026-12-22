@@ -32,9 +32,9 @@ Spring Boot 4 and JUnit 6 both require Java 17, matching the SDK floor. All prod
 
 | Component | Supported | Evidence |
 | --- | --- | --- |
-| Spring Boot | 4.0, 4.1 | 4.1.1 (OSS support until 2027-07-31); 4.0.8 (OSS support until 2026-12-31). 3.5 open-source support ended 2026-06-30. Boot 4 uses Jackson 3, Jakarta Servlet 6.1, and Tomcat 11. The auto-configuration uses `org.springframework.boot.web.servlet.FilterRegistrationBean` and `org.springframework.boot.autoconfigure.*`, present in both lines. |
+| Spring Boot | 4.0, 4.1 | 4.1.4 (OSS support until 2027-07-31); 4.0.11 (OSS support until 2026-12-31). 3.5 open-source support ended 2026-06-30. Boot 4 uses Jackson 3, Jakarta Servlet 6.1, and Tomcat 11. The auto-configuration uses `org.springframework.boot.web.servlet.FilterRegistrationBean` and `org.springframework.boot.autoconfigure.*`, present in both lines. |
 | Jakarta Servlet API | 6.0+ (compiled against 6.0.0, `provided`) | Latest stable 6.1.0; the filter uses only Servlet 6.0 APIs. |
-| Embedded test container | Tomcat 11.0.25 | Async, error, and concurrent dispatch tests run on a real container. |
+| Embedded test container | Tomcat 11.0.30 | Async, error, and concurrent dispatch tests run on a real container. |
 
 ## Build and test tooling (exact pins)
 

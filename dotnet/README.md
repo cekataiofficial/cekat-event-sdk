@@ -8,7 +8,7 @@ Send identity-bearing events from .NET backends to Cekat and connect them to the
 | `Cekat.EventSdk.AspNetCore` | ASP.NET Core visitor middleware and `AddCekatEventSdk` registration. |
 | `Cekat.EventSdk.AzureFunctions` | Azure Functions isolated worker middleware and registration. |
 
-All packages target `net8.0` and run on .NET 8 and later. The packages are ordinary .NET assemblies, so F# and VB.NET applications can use them too.
+All packages target `net10.0` and run on .NET 10 and later. The packages are ordinary .NET assemblies, so F# and VB.NET applications can use them too.
 
 ```sh
 dotnet add package Cekat.EventSdk.AspNetCore     # or Cekat.EventSdk / Cekat.EventSdk.AzureFunctions

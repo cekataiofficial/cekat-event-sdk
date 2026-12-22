@@ -22,7 +22,8 @@
     "LICENSE"
   ],
   "overrides": {
-    "multer": "2.3.0"
+    "multer": "2.5.0",
+    "parse5": "^8.1.1"
   },
   "engines": {
     "node": ">=22.12.0 <28.0.0",
@@ -127,28 +128,28 @@
     }
   },
   "devDependencies": {
-    "@nestjs/common": "12.0.1",
-    "@nestjs/core": "12.0.1",
-    "@nestjs/platform-express": "12.0.1",
-    "@nestjs/platform-fastify": "12.0.1",
+    "@nestjs/common": "12.7.4",
+    "@nestjs/core": "12.7.4",
+    "@nestjs/platform-express": "12.7.4",
+    "@nestjs/platform-fastify": "12.7.4",
     "@playwright/test": "1.63.0",
     "@types/bun": "1.4.2",
     "@types/express": "5.0.6",
     "@types/koa": "3.0.3",
     "@types/node": "22.20.2",
-    "@vitest/coverage-v8": "5.0.0",
+    "@vitest/coverage-v8": "5.1.2",
     "ajv": "8.20.0",
     "axios": "1.20.0",
     "elysia": "1.4.30",
     "express": "5.2.1",
-    "fastify": "5.12.4",
-    "hono": "4.13.7",
+    "fastify": "5.12.10",
+    "hono": "4.13.27",
     "jsdom": "26.1.0",
-    "koa": "3.2.1",
-    "next": "16.3.4",
+    "koa": "3.3.1",
+    "next": "16.5.3",
     "playwright": "1.63.0",
-    "semver": "7.8.5",
+    "semver": "7.8.6",
     "typescript": "5.9.3",
-    "vitest": "5.0.0"
+    "vitest": "5.1.2"
   }
 }

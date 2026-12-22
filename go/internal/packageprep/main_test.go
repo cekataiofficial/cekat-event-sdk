@@ -21,7 +21,7 @@ func TestPrepareRejectsInvalidVersionAndOutput(t *testing.T) {
 		version string
 		output  string
 	}{
-		{name: "wrong version", version: "1.0.0", output: t.TempDir()},
+		{name: "wrong version", version: "0.4.0", output: t.TempDir()},
 		{name: "relative output", version: packageVersion, output: "relative/output"},
 		{name: "traversal output", version: packageVersion, output: filepath.Join(t.TempDir(), "..", "output")},
 	} {
@@ -81,7 +81,7 @@ func TestPrepareWritesDeterministicManifestAndTokenFreeArchive(t *testing.T) {
 	archivePaths := make([]string, 0, len(archive.File))
 	for _, file := range archive.File {
 		archivePaths = append(archivePaths, file.Name)
-		if !strings.HasPrefix(file.Name, "golang.cekat.ai/event-sdk@v0.4.0/") {
+		if !strings.HasPrefix(file.Name, "golang.cekat.ai/event-sdk@v1.0.0/") {
 			t.Errorf("archive path %q does not use the module-version root", file.Name)
 		}
 		reader, err := file.Open()
@@ -89,7 +89,7 @@ func TestPrepareWritesDeterministicManifestAndTokenFreeArchive(t *testing.T) {
 			t.Fatalf("open archive entry %q: %v", file.Name, err)
 		}
 		reader.Close()
-		if _, err := os.Stat(filepath.Join(moduleRoot, filepath.FromSlash(strings.TrimPrefix(file.Name, "golang.cekat.ai/event-sdk@v0.4.0/")))); err != nil {
+		if _, err := os.Stat(filepath.Join(moduleRoot, filepath.FromSlash(strings.TrimPrefix(file.Name, "golang.cekat.ai/event-sdk@v1.0.0/")))); err != nil {
 			t.Fatalf("archive entry %q is not a tracked source file: %v", file.Name, err)
 		}
 	}
@@ -138,20 +138,20 @@ func TestPrepareWritesOneArchivePerPublishableModule(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]string{
-		"cekat-event-sdk-go-middleware-gin-v0.4.0.zip": {
-			"golang.cekat.ai/event-sdk/middleware/gin@v0.4.0/go.mod",
-			"golang.cekat.ai/event-sdk/middleware/gin@v0.4.0/go.sum",
-			"golang.cekat.ai/event-sdk/middleware/gin@v0.4.0/middleware.go",
+		"cekat-event-sdk-go-middleware-gin-v1.0.0.zip": {
+			"golang.cekat.ai/event-sdk/middleware/gin@v1.0.0/go.mod",
+			"golang.cekat.ai/event-sdk/middleware/gin@v1.0.0/go.sum",
+			"golang.cekat.ai/event-sdk/middleware/gin@v1.0.0/middleware.go",
 		},
-		"cekat-event-sdk-go-v0.4.0.zip": {
-			"golang.cekat.ai/event-sdk@v0.4.0/README.md",
-			"golang.cekat.ai/event-sdk@v0.4.0/client.go",
-			"golang.cekat.ai/event-sdk@v0.4.0/go.mod",
-			"golang.cekat.ai/event-sdk@v0.4.0/internal/shared/shared.go",
-			"golang.cekat.ai/event-sdk@v0.4.0/nested/source.go",
+		"cekat-event-sdk-go-v1.0.0.zip": {
+			"golang.cekat.ai/event-sdk@v1.0.0/README.md",
+			"golang.cekat.ai/event-sdk@v1.0.0/client.go",
+			"golang.cekat.ai/event-sdk@v1.0.0/go.mod",
+			"golang.cekat.ai/event-sdk@v1.0.0/internal/shared/shared.go",
+			"golang.cekat.ai/event-sdk@v1.0.0/nested/source.go",
 		},
 	}
-	if len(manifest.Artifacts) != len(want) || manifest.Artifacts[0].Path != "cekat-event-sdk-go-middleware-gin-v0.4.0.zip" {
+	if len(manifest.Artifacts) != len(want) || manifest.Artifacts[0].Path != "cekat-event-sdk-go-middleware-gin-v1.0.0.zip" {
 		t.Fatalf("artifacts = %#v, want sorted core and gin archives without internal modules", manifest.Artifacts)
 	}
 	for _, artifact := range manifest.Artifacts {
@@ -192,7 +192,7 @@ func TestPackageScriptRejectsInvalidArgumentsAndUnsafeOutputs(t *testing.T) {
 		{name: "no arguments", args: nil},
 		{name: "missing output value", args: []string{"--version", packageVersion, "--output"}},
 		{name: "reordered arguments", args: []string{"--output", output, "--version", packageVersion}},
-		{name: "wrong version", args: []string{"--version", "1.0.0", "--output", output}},
+		{name: "wrong version", args: []string{"--version", "0.4.0", "--output", output}},
 		{name: "extra argument", args: []string{"--version", packageVersion, "--output", output, "extra"}},
 		{name: "relative output", args: []string{"--version", packageVersion, "--output", "relative/output"}},
 		{name: "traversal output", args: []string{"--version", packageVersion, "--output", filepath.Join(output, "..", "other")}},

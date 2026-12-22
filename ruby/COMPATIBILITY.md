@@ -24,7 +24,7 @@ Retrieved: 2026-09-13 (UTC).
 
 | Framework | Supported | Evidence |
 | --- | --- | --- |
-| Rails | 8.0, 8.1 | 8.1.3.1 (security support until 2027-10-10); 8.0.5.1 (security support until **2026-11-07**); both require Ruby >= 3.2.0. Rails 7.2 reached end of life on 2026-08-09. |
+| Rails | 8.0, 8.1 | 8.1.3.1 (security support until 2027-10-10); 8.0.5.1 (security support until **2027-01-31**); both require Ruby >= 3.2.0. Rails 7.2 reached end of life on 2026-08-09. |
 | Rack | 2.2, 3.1, 3.2 | 3.2.7, 3.1.22, and 2.2.24 were all released 2026-08-13. The middleware uses only the Rack env protocol, so the gem declares no Rack dependency. |
 
 The gem has no runtime dependencies: it uses Ruby's default `json`, `net-http`, `securerandom`, `time`, and `uri` gems.

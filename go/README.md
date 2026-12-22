@@ -11,9 +11,9 @@ go get golang.cekat.ai/event-sdk/middleware/gin
 | Module | Minimum Go |
 | --- | --- |
 | `golang.cekat.ai/event-sdk` (includes `middleware/nethttp`) | 1.22 |
-| `golang.cekat.ai/event-sdk/middleware/chi` | 1.23 |
+| `golang.cekat.ai/event-sdk/middleware/chi` | 1.24 |
 | `golang.cekat.ai/event-sdk/middleware/gin` | 1.25 |
-| `golang.cekat.ai/event-sdk/middleware/echo` | 1.25 |
+| `golang.cekat.ai/event-sdk/middleware/echo` | 1.26 |
 | `golang.cekat.ai/event-sdk/middleware/fiber` | 1.25 |
 
 ## Construct a client and submit an event

@@ -16,20 +16,20 @@ The compatibility gate selected active even-numbered Node LTS lines 22, 24: each
 | Node.js | v22.23.2 | >=22.0.0 <26.0.0 |
 | Bun | 1.4.2 | >=1.2.5 |
 | TypeScript | 5.9.3 | ^5.0.0 |
-| Vitest | 5.0.0 | ^5.0.0 |
+| Vitest | 5.1.2 | ^5.0.0 |
 | Playwright | 1.63.0 | ^1.0.0 |
-| SemVer (npm maintained range evaluator) | 7.8.5 | ^7.0.0 |
+| SemVer (npm maintained range evaluator) | 7.8.6 | ^7.0.0 |
 | @types/node | 22.20.2 | ^22.0.0 |
 | Express | 5.2.1 | ^5.0.0 |
 | @types/express | 5.0.6 | ^5.0.0 |
-| Fastify | 5.12.4 | ^5.0.0 |
-| Koa | 3.2.1 | ^3.0.0 |
+| Fastify | 5.12.10 | ^5.0.0 |
+| Koa | 3.3.1 | ^3.0.0 |
 | @types/koa | 3.0.3 | ^3.0.0 |
-| @nestjs/common | 12.0.1 | ^12.0.0 |
-| @nestjs/core | 12.0.1 | ^12.0.0 |
-| @nestjs/platform-express | 12.0.1 | ^12.0.0 |
-| @nestjs/platform-fastify | 12.0.1 | ^12.0.0 |
-| Next.js (Node engine compatibility) | 16.3.5 | ^16.0.0 |
+| @nestjs/common | 12.7.4 | ^12.0.0 |
+| @nestjs/core | 12.7.4 | ^12.0.0 |
+| @nestjs/platform-express | 12.7.4 | ^12.0.0 |
+| @nestjs/platform-fastify | 12.7.4 | ^12.0.0 |
+| Next.js (Node engine compatibility) | 16.5.3 | ^16.0.0 |
 | Axios | 1.20.0 | ^1.0.0 |
 
 ## Declared optional peer ranges

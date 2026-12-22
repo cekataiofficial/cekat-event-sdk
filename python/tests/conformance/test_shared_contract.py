@@ -15,7 +15,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, nullcontext
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -307,9 +307,9 @@ class Case:
     ) -> None:
         self.recorder = Recorder()
         self.queue()
-        started = datetime.now(timezone.utc)
+        started = datetime.now(UTC)
         result, error = run()
-        finished = datetime.now(timezone.utc)
+        finished = datetime.now(UTC)
         if check_result:
             self.assert_result(result, error)
         self.assert_delays()

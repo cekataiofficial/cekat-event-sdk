@@ -132,14 +132,14 @@ class AuditTest(unittest.TestCase):
         self.assertReported("php/README.md:1: does not name the PHP floor '8.2'")
 
     def test_compatibility_page_must_match_the_matrix(self) -> None:
-        self.replace("docs/compatibility.md", "| Chi | v5.3.2+ |", "| Chi | v5.0.0+ |")
+        self.replace("docs/compatibility.md", "| Chi | v5.4.0+ |", "| Chi | v5.0.0+ |")
         self.assertReported("docs/compatibility.md:1: is out of date")
         result = subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.root), "--write-compatibility"], capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.problems(), [])
 
     def test_an_invalid_matrix_is_reported(self) -> None:
-        self.replace("ci/compatibility-matrix.json", '"verified_on": "2026-09-14"', '"verified_on": "yesterday"')
+        self.replace("ci/compatibility-matrix.json", '"verified_on": "2026-12-22"', '"verified_on": "yesterday"')
         self.assertReported("ci/compatibility-matrix.json:1: invalid")
 
     def test_command_line(self) -> None:

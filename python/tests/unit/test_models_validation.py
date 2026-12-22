@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import FrozenInstanceError
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Any
@@ -22,11 +22,11 @@ from cekat_event_sdk.validation import (
 )
 
 
-class Plan(str, Enum):
+class Plan(str, Enum):  # noqa: UP042 - a str mixin enum is the case under test
     PRO = "pro"
 
 
-FIXED = datetime(2026, 9, 13, 1, 15, 30, 250_999, tzinfo=timezone.utc)
+FIXED = datetime(2026, 9, 13, 1, 15, 30, 250_999, tzinfo=UTC)
 
 
 def body(event: Event, key: str = "custom", ambient: str | None = None) -> dict[str, Any]:
@@ -150,7 +150,7 @@ def test_properties_accept_json_values() -> None:
         {1: "one"},
         {"a", "b"},
         b"bytes",
-        datetime.now(timezone.utc),
+        datetime.now(UTC),
         "\ud800",
     ],
 )

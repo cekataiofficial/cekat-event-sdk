@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Callable, Mapping
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from urllib.parse import urlsplit
@@ -68,7 +68,7 @@ def build_body(
     event: object,
     ambient_visitor_id: str | None,
     *,
-    now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> bytes:
     """Validate the event and return the UTF-8 JSON request body."""
     if not isinstance(event_key, str) or not event_key.strip():
@@ -110,7 +110,7 @@ def _occurred_at(value: object, now: Callable[[], datetime]) -> str:
     if moment.tzinfo is None or moment.utcoffset() is None:
         raise ValidationError("occurred_at must be timezone-aware")
     try:
-        utc = moment.astimezone(timezone.utc)
+        utc = moment.astimezone(UTC)
     except OverflowError:
         raise ValidationError("occurred_at must be between years 0001 and 9999") from None
     return utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"

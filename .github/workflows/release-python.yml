@@ -95,7 +95,7 @@ jobs:
             echo "::error::cekat-event-sdk $VERSION already exists on PyPI"
             exit 1
           fi
-      - uses: pypa/gh-action-pypi-publish@v1.14.2
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
         with:
           packages-dir: ${{ runner.temp }}/dist
           print-hash: true
