@@ -239,8 +239,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - sdk: '8.0'
-            test-framework: net8.0
           # Also runs the vulnerability audit and packs the NuGet packages through scripts/package.
           - sdk: '10.0'
             test-framework: net10.0
@@ -267,11 +265,7 @@ jobs:
           jq --arg version "$version" '.sdk = {version: $version, rollForward: "latestPatch"}' global.json > global.json.tmp
           mv global.json.tmp global.json
           dotnet --version
-      - name: Build and test
-        if: matrix.sdk == '8.0'
-        run: dotnet test Cekat.EventSdk.sln --configuration Release -p:TestTargetFramework=${{ matrix.test-framework }}
       - name: Build, test, audit, and pack
-        if: matrix.sdk == '10.0'
         run: scripts/package --version 1.0.0 --output "$RUNNER_TEMP/dotnet-package"
       - name: Shared conformance
         working-directory: .

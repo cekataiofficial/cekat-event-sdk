@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "verified_on": "2026-09-14",
+  "verified_on": "2026-12-22",
   "languages": [
     {
       "language": "go",
@@ -126,23 +126,23 @@
       "language": "dotnet",
       "evidence": "dotnet/COMPATIBILITY.md",
       "runtimes": [
-        { "name": ".NET", "declared": "net8.0", "declared_in": { "file": "dotnet/Directory.Build.props", "kind": "msbuild-property:TargetFramework" } }
+        { "name": ".NET", "declared": "net10.0", "declared_in": { "file": "dotnet/Directory.Build.props", "kind": "msbuild-property:TargetFramework" } }
       ],
       "ci": [
-        { "job": "dotnet", "key": "sdk", "values": ["8.0", "10.0"] },
-        { "job": "dotnet", "key": "test-framework", "values": ["net8.0", "net10.0"] }
+        { "job": "dotnet", "key": "sdk", "values": ["10.0"] },
+        { "job": "dotnet", "key": "test-framework", "values": ["net10.0"] }
       ],
       "profiles": [
-        { "name": "minimum", "ci_value": "8.0", "observed": "8.0.425" },
+        { "name": "minimum", "ci_value": "10.0", "observed": "10.0.401" },
         { "name": "current", "ci_value": "10.0", "observed": "10.0.401" }
       ],
       "release_readiness": { "key": "dotnet-version", "value": "10.0.x" },
       "frameworks": [
-        { "name": "ASP.NET Core", "supported": "8, 9, 10 (shared framework)", "declared_in": { "file": "dotnet/src/Cekat.EventSdk.AspNetCore/Cekat.EventSdk.AspNetCore.csproj", "contains": "<FrameworkReference Include=\"Microsoft.AspNetCore.App\" />" }, "tested": ["8.0.31", "10.0.12"] },
+        { "name": "ASP.NET Core", "supported": "10 (shared framework)", "declared_in": { "file": "dotnet/src/Cekat.EventSdk.AspNetCore/Cekat.EventSdk.AspNetCore.csproj", "contains": "<FrameworkReference Include=\"Microsoft.AspNetCore.App\" />" }, "tested": ["10.0.12"] },
         { "name": "Azure Functions isolated worker", "supported": "Worker.Core 2.x", "declared_in": { "file": "dotnet/Directory.Packages.props", "contains": "<PackageVersion Include=\"Microsoft.Azure.Functions.Worker.Core\" Version=\"2.0.0\" />" }, "tested": ["2.0.0"] }
       ],
       "end_of_support": [
-        { "component": ".NET", "line": "8.0", "date": "2026-11-10" }
+        { "component": ".NET", "line": "10.0", "date": "2028-11-14" }
       ]
     },
     {

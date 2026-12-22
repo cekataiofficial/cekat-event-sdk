@@ -139,7 +139,7 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(self.problems(), [])
 
     def test_an_invalid_matrix_is_reported(self) -> None:
-        self.replace("ci/compatibility-matrix.json", '"verified_on": "2026-09-14"', '"verified_on": "yesterday"')
+        self.replace("ci/compatibility-matrix.json", '"verified_on": "2026-12-22"', '"verified_on": "yesterday"')
         self.assertReported("ci/compatibility-matrix.json:1: invalid")
 
     def test_command_line(self) -> None:

@@ -2,7 +2,7 @@
 
 <!-- Generated from ci/compatibility-matrix.json by scripts/audit-docs.py --write-compatibility. Do not edit by hand. -->
 
-Verified on 2026-09-14. Each SDK's evidence document records the official sources, exact observed versions, and test results; [`ci/compatibility-matrix.json`](../ci/compatibility-matrix.json) is checked against package metadata, CI, and that evidence by [`scripts/validate-compatibility-matrix.py`](../scripts/validate-compatibility-matrix.py).
+Verified on 2026-12-22. Each SDK's evidence document records the official sources, exact observed versions, and test results; [`ci/compatibility-matrix.json`](../ci/compatibility-matrix.json) is checked against package metadata, CI, and that evidence by [`scripts/validate-compatibility-matrix.py`](../scripts/validate-compatibility-matrix.py).
 
 | SDK | Runtime floor | Tested in CI (minimum → current) | Evidence |
 | --- | --- | --- | --- |
@@ -11,7 +11,7 @@ Verified on 2026-09-14. Each SDK's evidence document records the official source
 | [Python](../python/README.md) | CPython `>=3.11` | 3.11.18 → 3.14.7 | [compatibility.md](../python/docs/compatibility.md) |
 | [PHP](../php/README.md) | PHP `^8.2` | 8.2.33 → 8.5.10 | [compatibility.md](../php/docs/compatibility.md) |
 | [Java](../java/README.md) | Java `17` | 17.0.20 → 25.0.4 | [compatibility.md](../java/compatibility.md) |
-| [.NET](../dotnet/README.md) | .NET `net8.0` | 8.0.425 → 10.0.401 | [COMPATIBILITY.md](../dotnet/COMPATIBILITY.md) |
+| [.NET](../dotnet/README.md) | .NET `net10.0` | 10.0.401 → 10.0.401 | [COMPATIBILITY.md](../dotnet/COMPATIBILITY.md) |
 | [Ruby](../ruby/README.md) | Ruby `>= 3.3.0` | 3.3.12 → 4.0.6 | [COMPATIBILITY.md](../ruby/COMPATIBILITY.md) |
 
 ## Go
@@ -79,12 +79,12 @@ Upcoming end of support: Spring Boot 4.0 on 2026-12-31.
 
 | Framework or integration | Supported | Tested versions |
 | --- | --- | --- |
-| ASP.NET Core | 8, 9, 10 (shared framework) | 8.0.31, 10.0.12 |
+| ASP.NET Core | 10 (shared framework) | 10.0.12 |
 | Azure Functions isolated worker | Worker.Core 2.x | 2.0.0 |
 
-CI: `dotnet` job `sdk`: 8.0, 10.0; `dotnet` job `test-framework`: net8.0, net10.0. Release readiness installs `dotnet-version` 10.0.x.
+CI: `dotnet` job `sdk`: 10.0; `dotnet` job `test-framework`: net10.0. Release readiness installs `dotnet-version` 10.0.x.
 
-Upcoming end of support: .NET 8.0 on 2026-11-10.
+Upcoming end of support: .NET 10.0 on 2028-11-14.
 
 ## Ruby
 
