@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "request-custom-event",
   "description": "The custom event operation sends the supplied key and marks the payload non-common.",
   "kind": "request",
@@ -17,11 +17,10 @@
     "result": "acknowledgement",
     "attempts": 1,
     "request": {
-      "path": "/api/events/ingest",
+      "path": "/api/v2/events/ingest",
       "authorization": "Bearer conformance-token",
       "payload": {
         "event_key": "trial_started",
-        "is_common": false,
         "email": "person@example.com",
         "properties": {
           "source": "landing-page"

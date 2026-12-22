@@ -1,0 +1,38 @@
+{
+  "schema_version": 2,
+  "id": "request-v2-order-created",
+  "description": "order_created normalizes date-time fields to UTC milliseconds.",
+  "kind": "request",
+  "operation": {
+    "name": "order_created",
+    "input": {
+      "order_id": "INV-10482",
+      "amount": 1110000,
+      "currency": "IDR",
+      "payment_method": "bank_transfer",
+      "payment_due_at": "2026-12-20T10:00:00+07:00"
+    },
+    "event": {
+      "email": "buyer@example.com"
+    }
+  },
+  "expect": {
+    "result": "acknowledgement",
+    "attempts": 1,
+    "request": {
+      "path": "/api/v2/events/ingest",
+      "authorization": "Bearer conformance-token",
+      "payload": {
+        "event_key": "order_created",
+        "email": "buyer@example.com",
+        "properties": {
+          "order_id": "INV-10482",
+          "amount": 1110000,
+          "currency": "IDR",
+          "payment_method": "bank_transfer",
+          "payment_due_at": "2026-12-20T03:00:00.000Z"
+        }
+      }
+    }
+  }
+}

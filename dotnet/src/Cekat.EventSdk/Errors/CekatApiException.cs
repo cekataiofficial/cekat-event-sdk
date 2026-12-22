@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Cekat.EventSdk;
 
-/// <summary>Cekat returned a non-200 response. The delivery outcome is known.</summary>
+/// <summary>Cekat returned a non-2xx response. The delivery outcome is known.</summary>
 public class CekatApiException : CekatException
 {
     private readonly byte[] _rawBody;

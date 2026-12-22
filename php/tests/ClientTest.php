@@ -10,9 +10,14 @@ use Cekat\EventSdk\Context\VisitorContext;
 use Cekat\EventSdk\Context\VisitorContextInterface;
 use Cekat\EventSdk\EventInput;
 use Cekat\EventSdk\Exception\ApiException;
+use Cekat\EventSdk\Exception\ContractException;
 use Cekat\EventSdk\Exception\ResponseDecodeException;
 use Cekat\EventSdk\Exception\TransportException;
 use Cekat\EventSdk\Exception\ValidationException;
+use Cekat\EventSdk\Issue;
+use Cekat\EventSdk\Item;
+use Cekat\EventSdk\Order;
+use Cekat\EventSdk\Subscription;
 use Cekat\EventSdk\Tests\Support\FakeTransport;
 use Cekat\EventSdk\Tests\Support\RecordingSleeper;
 use Cekat\EventSdk\Transport\TransportFailure;
@@ -47,7 +52,7 @@ final class ClientTest extends TestCase
         self::assertCount(1, $transport->requests);
         $request = $transport->requests[0];
         self::assertSame('POST', $request->method);
-        self::assertSame('https://ingest.example.test/api/events/ingest', $request->url);
+        self::assertSame('https://ingest.example.test/api/v2/events/ingest', $request->url);
         self::assertSame('Bearer ' . self::TOKEN, $request->headers['Authorization']);
         self::assertSame('application/json', $request->headers['Content-Type']);
         self::assertSame('cekat-event-sdk-php/' . Client::VERSION . ' php/' . PHP_VERSION, $request->headers['User-Agent']);
@@ -55,49 +60,132 @@ final class ClientTest extends TestCase
         self::assertArrayNotHasKey('business_id', $transport->payload());
     }
 
-    public function testMapsAllOperationsToKeysCommonFlagsAndOrderPaidArguments(): void
+    /** @return list<Item> */
+    private static function notItems(): array
+    {
+        /** @var list<Item> $items deliberately wrong to test the SDK's own check */
+        $items = json_decode('["x"]', true);
+
+        return $items;
+    }
+
+    private static function order(): Order
+    {
+        return new Order(orderId: 'ord-1', amount: 125.75, currency: 'IDR');
+    }
+
+    public function testMapsAllOperationsToKeysWithTypedPropertiesAndNoEventIdOrIsCommon(): void
     {
         $transport = new FakeTransport();
         $client = $this->client($transport);
-        $event = new EventInput(email: 'ada@example.test', properties: ['order' => 'A-1']);
+        $event = new EventInput(email: 'ada@example.test', properties: ['outlet' => 'A-1']);
+        $subscription = new Subscription(subscriptionId: 'sub-1', planId: 'pro');
         $client->userRegistration($event);
         $client->userLogin($event);
-        $client->orderCreated(125.75, 'IDR', $event);
         $client->formSubmitted($event);
-        $client->orderPaid(125.75, 'IDR', $event);
-        $client->customEvent('trial_started', $event);
+        $client->orders->created(self::order(), $event);
+        $client->orders->paid(self::order(), $event);
+        $client->orders->canceled(new Order(orderId: 'ord-1', amount: 5), $event);
+        $client->orders->refunded(new Order(orderId: 'ord-1', amount: 125.75, currency: 'IDR', refundId: 'rf-1'), $event);
+        $client->subscriptions->started($subscription, $event);
+        $client->subscriptions->changed($subscription, $event);
+        $client->subscriptions->canceled(new Subscription(subscriptionId: 'sub-1'), $event);
+        $client->customEvent('webinar_joined', $event);
 
-        $summary = array_map(static fn(int $index): array => array_intersect_key($transport->payload($index), array_flip(['event_key', 'is_common', 'properties'])), range(0, 5));
+        foreach (range(0, 10) as $index) {
+            self::assertArrayNotHasKey('event_id', $transport->payload($index));
+            self::assertArrayNotHasKey('is_common', $transport->payload($index));
+        }
+        $summary = array_map(static fn(int $index): array => array_intersect_key($transport->payload($index), array_flip(['event_key', 'properties'])), range(0, 10));
+        $typed = ['outlet' => 'A-1', 'order_id' => 'ord-1', 'currency' => 'IDR', 'amount' => 125.75];
         self::assertSame([
-            ['event_key' => 'user_registration', 'is_common' => true, 'properties' => ['order' => 'A-1']],
-            ['event_key' => 'user_login', 'is_common' => true, 'properties' => ['order' => 'A-1']],
-            ['event_key' => 'order_created', 'is_common' => true, 'properties' => ['order' => 'A-1', 'amount' => 125.75, 'currency' => 'IDR']],
-            ['event_key' => 'form_submitted', 'is_common' => true, 'properties' => ['order' => 'A-1']],
-            ['event_key' => 'order_paid', 'is_common' => true, 'properties' => ['order' => 'A-1', 'amount' => 125.75, 'currency' => 'IDR']],
-            ['event_key' => 'trial_started', 'is_common' => false, 'properties' => ['order' => 'A-1']],
+            ['event_key' => 'user_registration', 'properties' => ['outlet' => 'A-1']],
+            ['event_key' => 'user_login', 'properties' => ['outlet' => 'A-1']],
+            ['event_key' => 'form_submitted', 'properties' => ['outlet' => 'A-1']],
+            ['event_key' => 'order_created', 'properties' => $typed],
+            ['event_key' => 'order_paid', 'properties' => $typed],
+            ['event_key' => 'order_canceled', 'properties' => ['outlet' => 'A-1', 'order_id' => 'ord-1']],
+            ['event_key' => 'order_refunded', 'properties' => ['outlet' => 'A-1', 'order_id' => 'ord-1', 'currency' => 'IDR', 'refund_id' => 'rf-1', 'amount' => 125.75]],
+            ['event_key' => 'subscription_started', 'properties' => ['outlet' => 'A-1', 'subscription_id' => 'sub-1', 'plan_id' => 'pro', 'is_trial' => false]],
+            ['event_key' => 'subscription_changed', 'properties' => ['outlet' => 'A-1', 'subscription_id' => 'sub-1', 'plan_id' => 'pro']],
+            ['event_key' => 'subscription_canceled', 'properties' => ['outlet' => 'A-1', 'subscription_id' => 'sub-1']],
+            ['event_key' => 'webinar_joined', 'properties' => ['outlet' => 'A-1']],
         ], $summary);
+    }
+
+    public function testSendsItemsUtcDatesAndAFreeOrderAmount(): void
+    {
+        $transport = new FakeTransport();
+        $properties = new \stdClass();
+        $properties->outlet = 'Jakarta';
+        $this->client($transport)->orders->paid(new Order(
+            orderId: 'INV-1',
+            amount: 0,
+            currency: 'IDR',
+            orderNumber: ' ',
+            discountAmount: 0,
+            couponCode: 'FREE100',
+            items: [new Item(productId: 'SKU-1', name: 'Kelas', quantity: 2, price: 50000, variant: 'Pro')],
+            paymentDueAt: new \DateTimeImmutable('2026-12-20T10:00:00+07:00'),
+        ), new EventInput(email: 'ada@example.test', properties: $properties));
+        self::assertSame([
+            'outlet' => 'Jakarta',
+            'order_id' => 'INV-1',
+            'currency' => 'IDR',
+            'coupon_code' => 'FREE100',
+            'payment_due_at' => '2026-12-20T03:00:00.000Z',
+            'amount' => 0,
+            'items' => [['product_id' => 'SKU-1', 'name' => 'Kelas', 'quantity' => 2, 'price' => 50000, 'variant' => 'Pro']],
+        ], $transport->payload()['properties']);
+        self::assertSame(['outlet' => 'Jakarta'], get_object_vars($properties));
     }
 
     public function testValidationHappensBeforeAnyRequest(): void
     {
         $transport = new FakeTransport();
         $client = $this->client($transport);
+        $event = new EventInput(email: 'ada@example.test');
         foreach ([
-            static fn() => $client->userLogin(new EventInput(contactName: 'Ada')),
-            static fn() => $client->customEvent(' ', new EventInput(email: 'ada@example.test')),
-            static fn() => $client->orderPaid(NAN, 'IDR', new EventInput(email: 'ada@example.test')),
-            static fn() => $client->orderPaid(1, ' ', new EventInput(email: 'ada@example.test')),
-            static fn() => $client->orderPaid(1, 'IDR', new EventInput(email: 'ada@example.test', properties: ['currency' => 'USD'])),
-        ] as $call) {
+            'access' => static fn() => $client->userLogin(new EventInput(contactName: 'Ada')),
+            'event key' => static fn() => $client->customEvent(' ', $event),
+            'order_paid requires order_id' => static fn() => $client->orders->paid(new Order(orderId: ' ', amount: 1, currency: 'IDR'), $event),
+            'order_paid requires amount' => static fn() => $client->orders->paid(new Order(orderId: 'o', currency: 'IDR'), $event),
+            'order_created requires currency' => static fn() => $client->orders->created(new Order(orderId: 'o', amount: 1, currency: ' '), $event),
+            'order_refunded requires refund_id' => static fn() => $client->orders->refunded(self::order(), $event),
+            'subscription_started requires plan or plan_id' => static fn() => $client->subscriptions->started(new Subscription(subscriptionId: 's'), $event),
+            'order.amount' => static fn() => $client->orders->paid(new Order(orderId: 'o', amount: NAN, currency: 'IDR'), $event),
+            'order.items[0].quantity' => static fn() => $client->orders->paid(new Order(orderId: 'o', amount: 1, currency: 'IDR', items: [new Item(productId: 'p', name: 'n', quantity: INF, price: 1)]), $event),
+            'order.items[0] must be' => static fn() => $client->orders->paid(new Order(orderId: 'o', amount: 1, currency: 'IDR', items: self::notItems()), $event),
+            '"amount"' => static fn() => $client->orders->paid(self::order(), new EventInput(email: 'ada@example.test', properties: ['amount' => 2])),
+            'properties.amount' => static fn() => $client->orders->paid(new Order(orderId: 'o', amount: 1e16, currency: 'IDR'), $event),
+            'email or phone number' => static fn() => $client->orders->paid(self::order(), new EventInput()),
+        ] as $message => $call) {
             try {
                 $call();
-                self::fail('Expected ValidationException');
-            } catch (ValidationException) {
+                self::fail('Expected ValidationException: ' . $message);
+            } catch (ValidationException $error) {
+                if ($message !== 'access') {
+                    self::assertStringContainsString($message, $error->getMessage());
+                }
             }
         }
         self::assertSame([], $transport->requests);
         $this->expectException(ValidationException::class);
         new Client(" \t");
+    }
+
+    public function testContractViolationIsNotRetried(): void
+    {
+        $transport = new FakeTransport([FakeTransport::response(422, '{"success":false,"error":"invalid","code":"contract_violation","errors":[{"code":"missing_required","property":"order_id","message":"order_id is required"}]}')]);
+        try {
+            $this->client($transport)->orders->paid(self::order(), new EventInput(email: 'ada@example.test'));
+            self::fail('Expected ContractException');
+        } catch (ContractException $error) {
+            self::assertSame(422, $error->statusCode);
+            self::assertSame('contract_violation', $error->serverCode);
+            self::assertEquals([new Issue('missing_required', 'order_id is required', 'order_id')], $error->errors);
+        }
+        self::assertCount(1, $transport->requests);
     }
 
     public function testUsesInjectedVisitorContextWithExplicitVisitorPrecedence(): void
@@ -131,7 +219,7 @@ final class ClientTest extends TestCase
     public function testRetriesTransientStatusWithIdenticalBody(int $status): void
     {
         $transport = new FakeTransport([FakeTransport::response($status, 'transient'), FakeTransport::success()]);
-        $this->client($transport)->orderPaid(1, 'IDR', new EventInput(email: 'ada@example.test'));
+        $this->client($transport)->orders->paid(self::order(), new EventInput(email: 'ada@example.test'));
         self::assertCount(2, $transport->requests);
         self::assertSame($transport->requests[0]->body, $transport->requests[1]->body);
     }

@@ -35,12 +35,23 @@ client, err := cekat.New(os.Getenv("CEKAT_ACCESS_TOKEN"))
 _, err = client.UserLogin(r.Context(), cekat.Event{Email: "ada@example.com"})
 _, err = client.FormSubmitted(r.Context(), cekat.Event{Email: "ada@example.com"})
 
+// Orders and subscriptions (typed, checked by Cekat)
+_, err = client.Orders.Paid(r.Context(), cekat.Order{
+    OrderID: "INV-10977", Amount: 2235000, Currency: "IDR", PurchaseType: cekat.PurchaseOneTime,
+    Items: []cekat.Item{{ProductID: "SKU-01", Name: "Kelas Bisnis Online", Quantity: 1, Price: 2235000}},
+}, cekat.Event{Email: "ada@example.com"})
+_, err = client.Subscriptions.Started(r.Context(), cekat.Subscription{
+    SubscriptionID: "SUB-3400", PlanID: "pro-monthly", IsTrial: true,
+}, cekat.Event{Email: "ada@example.com"})
+
 // Custom event
-_, err = client.CustomEvent(r.Context(), "trial_started", cekat.Event{
+_, err = client.CustomEvent(r.Context(), "webinar_joined", cekat.Event{
     Email:      "ada@example.com",
-    Properties: map[string]any{"plan": "pro"},
+    Properties: map[string]any{"webinar": "growth-101"},
 })
 ```
+
+Every SDK 1.0 sends to `/api/v2/events/ingest` with typed order and subscription events. See [migrating to 1.0](docs/migration-1.0.md).
 
 **Middleware** (pass the request's context to the client, as shown)
 
@@ -412,7 +423,8 @@ The middleware also prefers a nonblank `X-Cekat-Visitor-ID` header over the cook
 
 ## Documentation
 
-- [SDK contract](docs/sdk-contract.md): client settings, the request and payload, the six operations (including `form_submitted`), acknowledgements, and error categories shared by every SDK.
+- [SDK contract](docs/sdk-contract.md): client settings, the request and payload, the operations (including the typed order and subscription events), acknowledgements, and error categories shared by every SDK.
+- [Migrating to 1.0](docs/migration-1.0.md): what changes from 0.x, and how to send order, subscription and top-up events.
 - [Visitor propagation](docs/visitor-propagation.md): how the browser visitor ID reaches events, precedence, the trust boundary, and each framework integration.
 - [Retries and errors](docs/retry-and-error-semantics.md): timeouts, retry rules, `Retry-After`, duplicates, response classification, and cancellation.
 - [Compatibility](docs/compatibility.md): supported runtimes and frameworks, generated from `ci/compatibility-matrix.json`.

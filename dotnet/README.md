@@ -30,17 +30,15 @@ using var cekat = new CekatClient(new CekatClientOptions
 
 var acknowledgement = await cekat.UserRegistrationAsync(new EventInput(Email: "ada@example.com", ContactName: "Ada Lovelace"));
 await cekat.UserLoginAsync(new EventInput(Email: "ada@example.com"));
-await cekat.OrderCreatedAsync(125_000m, "IDR", new EventInput(PhoneNumber: "+6281234567890", Properties: new Dictionary<string, object?> { ["order_id"] = "ord_123" }));
 await cekat.FormSubmittedAsync(new EventInput(Email: "ada@example.com", Properties: new Dictionary<string, object?> { ["form_id"] = "contact" }));
-await cekat.OrderPaidAsync(125_000m, "IDR", new EventInput(Email: "ada@example.com", Properties: new Dictionary<string, object?> { ["order_id"] = "ord_123" }));
-await cekat.CustomEventAsync("trial_started", new EventInput(Email: "ada@example.com", Properties: new Dictionary<string, object?> { ["plan"] = "pro" }));
+await cekat.CustomEventAsync("wishlist_updated", new EventInput(Email: "ada@example.com", Properties: new Dictionary<string, object?> { ["items"] = 3 }));
 
 Console.WriteLine($"{acknowledgement.EventKey}: {acknowledgement.Message}");
 ```
 
 Every event needs a nonblank `Email` or `PhoneNumber`. Identity strings are sent exactly as given; they are trimmed only to check that they are not blank.
 
-`FormSubmittedAsync(input)` sends the common `form_submitted` event (`is_common: true`). `OrderCreatedAsync(amount, currency, input)` and `OrderPaidAsync(amount, currency, input)` send finite `amount` and nonblank `currency` (sent unchanged) as `properties.amount` and `properties.currency`. Passing either key in `Properties` as well is a `CekatValidationException`. They differ only in their event key.
+`CustomEventAsync(eventKey, input)` sends an event of a definition you created in Cekat. Events are sent to `/api/v2/events/ingest`.
 
 `Properties` is a string-keyed object: a `Dictionary<string, T>` or other `IDictionary` with string keys, an `IEnumerable<KeyValuePair<string, object?>>` (including `ExpandoObject`), a `JsonObject`, or an object `JsonElement`. Values may be `null`, `bool`, `string`, integral and floating-point numbers, `decimal`, arrays and lists, nested objects, `JsonElement`, and `JsonNode`. Integral values must be within ±9,007,199,254,740,991. `NaN`, infinities, cycles, non-string keys, and other types (`DateTime`, `Guid`, enums, POCOs, anonymous objects) are rejected before anything is sent, and the error names the property path but never its value.
 
@@ -48,19 +46,57 @@ An `Acknowledgement` means Cekat accepted the event for asynchronous processing.
 
 Invalid input faults the returned task with `CekatValidationException`; the methods never throw synchronously. Invalid options throw from the constructor or from `AddCekatEventSdk`.
 
-## Event IDs and timestamps
+### Orders and subscriptions
+
+Order and subscription events have a typed contract that Cekat checks. Send one event per real-world fact:
+
+| Situation | Call |
+| --- | --- |
+| Order placed, paid later (transfer, VA, COD) | `Orders.CreatedAsync`, then `Orders.PaidAsync` |
+| Order paid at checkout | `Orders.PaidAsync` |
+| Unpaid order expires or is cancelled | `Orders.CanceledAsync` |
+| Full or partial refund | `Orders.RefundedAsync` (one per refund, with its own `RefundId`) |
+| Subscription paid at signup | `Orders.PaidAsync` with `PurchaseType = PurchaseType.SubscriptionNew`, `SubscriptionId`, `BillingInterval` |
+| Renewal charge | `Orders.PaidAsync` with `PurchaseType.SubscriptionRenewal` and a new `OrderId` |
+| Free trial starts (nothing paid) | `Subscriptions.StartedAsync` with `IsTrial = true` |
+| Plan upgrade or downgrade | `Subscriptions.ChangedAsync`; a proration charge is `Orders.PaidAsync` with `PurchaseType.SubscriptionChange` |
+| Subscription cancelled | `Subscriptions.CanceledAsync` (`EndsAt` for cancel at period end) |
+| Credit top-up | `Orders.PaidAsync` with `PurchaseType.TopUp`; credits as the item `Quantity` |
+| Free order (100% coupon) | `Orders.PaidAsync` with `Amount = 0` |
 
 ```csharp
-await cekat.OrderPaidAsync(order.Total, order.Currency, new EventInput(
-    Email: order.Email,
-    EventId: $"order-paid-{order.Id}",
-    OccurredAt: order.PaidAt));
+var acknowledgement = await cekat.Orders.PaidAsync(
+    new Order
+    {
+        OrderId = "INV-10977",
+        Amount = 2_235_000m,
+        Currency = "IDR",
+        PurchaseType = PurchaseType.OneTime,
+        SalesChannel = SalesChannel.Website,
+        PaymentMethod = PaymentMethod.Qris,
+        DiscountAmount = 100_000m,
+        ShippingAmount = 15_000m,
+        Items =
+        [
+            new Item { ProductId = "SKU-01", Name = "Kelas Bisnis Online", Quantity = 1, Price = 1_110_000m },
+            new Item { ProductId = "SKU-07", Name = "Template Pack", Variant = "Pro", Quantity = 2, Price = 605_000m },
+        ],
+    },
+    new EventInput(Email: "maya.p@example.com", OccurredAt: paidAt, Properties: new Dictionary<string, object?> { ["outlet_name"] = "Jakarta" }));
+
+await cekat.Subscriptions.StartedAsync(
+    new Subscription { SubscriptionId = "SUB-3400", PlanId = "pro-monthly", IsTrial = true, TrialEndsAt = trialEndsAt },
+    new EventInput(Email: "maya.p@example.com"));
 ```
 
-- `EventId` lets Cekat recognise duplicate deliveries. It is trimmed; when absent or blank the SDK generates a random UUID. Use a stable ID from your own records when you may resend the same event.
-- `OccurredAt` defaults to the time of the call and is sent in UTC with millisecond precision.
+Amounts are `decimal` in major units (`150_000m` for Rp150.000, `12.50m` for $12.50); dates are `DateTimeOffset`, sent in UTC. `Amount` is required on `CreatedAsync`, `PaidAsync` and `RefundedAsync`, so `0` records a free order rather than a forgotten amount. The SDK checks only that required fields are present (`OrderId`, `Amount` and `Currency`; `RefundId` on refunds; `SubscriptionId` and `Plan` or `PlanId` on subscription starts and changes). Cekat checks everything else and rejects with a `CekatContractException` listing every invalid property. The constants (`PurchaseType`, `SalesChannel`, `PaymentMethod`, `BillingInterval`) are provided, but any string is accepted. `Properties` must not repeat a typed field; your own extra properties are stored as sent.
 
-Both values are fixed once per call and reused for every retry.
+Cekat derives the event ID of these events from `OrderId`, `RefundId` or `SubscriptionId`, so sending the same order twice, or a retry after a lost response, returns an acknowledgement with `Duplicate` true and is stored once. `acknowledgement.EventId` is that ID; `acknowledgement.Warnings` lists remarks such as a missing recommended field.
+
+## Event IDs and timestamps
+
+- `OccurredAt` defaults to the time of the call and is sent in UTC with millisecond precision. It is fixed once per call and reused for every retry. Cekat accepts it within the last 24 hours and up to 1 hour ahead.
+- The SDK sends no `event_id`: Cekat assigns it and returns it as `Acknowledgement.EventId`. Upgrading from 0.x? See [migrating to 1.0](../docs/migration-1.0.md).
 
 ## Request visitor context
 
@@ -163,8 +199,9 @@ For work that must survive restarts, enqueue it (for example a `Channel<T>` drai
 | `CekatValidationException` | Invalid options or event input; nothing was sent. |
 | `CekatAuthenticationException` | HTTP 401. Derives from `CekatApiException`. |
 | `CekatEventDefinitionNotFoundException` | HTTP 404. Derives from `CekatApiException`. |
-| `CekatApiException` | Any other non-200 response: `StatusCode`, `Code`, `RawBody`, `GetRawBodyBytes()` (at most 65,536 bytes). |
-| `CekatResponseDecodeException` | HTTP 200 whose body was invalid, over 65,536 bytes, or unreadable. The event was received. |
+| `CekatContractException` | HTTP 422: the event breaks its contract and nothing was stored. `Errors` lists every invalid property as an `Issue`. Derives from `CekatApiException`. |
+| `CekatApiException` | Any other non-2xx response: `StatusCode`, `Code`, `RawBody`, `GetRawBodyBytes()` (at most 65,536 bytes). |
+| `CekatResponseDecodeException` | A 2xx response whose body was invalid, over 65,536 bytes, or unreadable. The event was received. |
 | `CekatTransportException` | No response after all attempts. `DeliveryOutcomeUnknown` is `true`: Cekat may have received the event. |
 
 All derive from `CekatException`, which exposes `Attempts` and `DeliveryOutcomeUnknown`. The message of a `CekatApiException` is the server's `error` text, else the HTTP reason phrase.
@@ -172,7 +209,14 @@ All derive from `CekatException`, which exposes `Attempts` and `DeliveryOutcomeU
 ```csharp
 try
 {
-    await cekat.OrderPaidAsync(125_000m, "IDR", new EventInput(Email: email), cancellationToken);
+    await cekat.Orders.PaidAsync(order, new EventInput(Email: email), cancellationToken);
+}
+catch (CekatContractException error)
+{
+    foreach (var issue in error.Errors)
+    {
+        logger.LogError("Cekat rejected the order: {Property} {Message}", issue.Property, issue.Message);
+    }
 }
 catch (CekatTransportException error)
 {
@@ -184,7 +228,7 @@ catch (CekatApiException error)
 }
 ```
 
-The SDK makes up to `RetryCount + 1` attempts (3 by default). It retries connection failures, timeouts, and HTTP 429, 500, 502, 503, and 504 — never other statuses. Before retry *n* it waits a random delay between 0 and min(100 ms × 2ⁿ⁻¹, 1 s). A `Retry-After` header raises that delay to the requested value; if the server asks for more than 5 seconds, the SDK stops and throws instead of blocking. A retried event keeps its `EventId` (sent as `event_id`), but a `CekatTransportException` still means the event may have arrived.
+The SDK makes up to `RetryCount + 1` attempts (3 by default). It retries connection failures, timeouts, and HTTP 429, 500, 502, 503, and 504 — never other statuses. Before retry *n* it waits a random delay between 0 and min(100 ms × 2ⁿ⁻¹, 1 s). A `Retry-After` header raises that delay to the requested value; if the server asks for more than 5 seconds, the SDK stops and throws instead of blocking. A retried event keeps its payload and timestamp. Order and subscription retries are deduplicated by Cekat; for other events a `CekatTransportException` means the event may have arrived, and a resend may duplicate it.
 
 Cancelling the `CancellationToken` interrupts the request or the retry delay immediately and throws `OperationCanceledException`, with no further attempts. Cancellation during a request leaves the delivery outcome unknown.
 
@@ -206,7 +250,7 @@ To control proxies, TLS, or handlers, pass your own `HttpClient`: `new CekatClie
 ```sh
 dotnet test Cekat.EventSdk.sln                                  # unit, ASP.NET Core, and Functions tests
 ../scripts/conformance.sh --language dotnet                     # shared contract against the mock ingest server
-scripts/package --version 0.4.0 --output /absolute/empty/dir    # tests, vulnerability audit, pack, manifest
+scripts/package --version 1.0.0 --output /absolute/empty/dir    # tests, vulnerability audit, pack, manifest
 ```
 
 On the .NET 10 SDK, add `-p:TestTargetFramework=net10.0` (or set `TEST_TARGET_FRAMEWORK=net10.0` for the scripts) to run the tests on .NET 10. `scripts/package` never pushes, signs, tags, or publishes; releases to nuget.org run from the repository's `release-dotnet.yml` workflow when a `dotnet/vX.Y.Z` tag is pushed. See [COMPATIBILITY.md](COMPATIBILITY.md) for supported versions.

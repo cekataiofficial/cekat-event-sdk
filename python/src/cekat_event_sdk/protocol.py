@@ -8,11 +8,12 @@ from dataclasses import dataclass
 from .errors import (
     ApiError,
     AuthenticationError,
+    ContractError,
     EventDefinitionNotFoundError,
     HttpError,
     ResponseDecodeError,
 )
-from .models import Acknowledgement
+from .models import Acknowledgement, Issue
 
 MAX_RESPONSE_BYTES = 65_536
 # Fixed across Python versions so every SDK reports the same fallback message.
@@ -89,8 +90,8 @@ class BoundedBuffer:
 
 
 def decode(response: ReceivedResponse, attempts: int) -> Acknowledgement:
-    """Return the acknowledgement for a valid 200 or raise the typed error for the response."""
-    if response.status_code == 200:
+    """Return the acknowledgement for a valid 2xx or raise the typed error for the response."""
+    if 200 <= response.status_code < 300:
         return _acknowledgement(response, attempts)
     message: str | None = None
     code: str | None = None
@@ -105,6 +106,16 @@ def decode(response: ReceivedResponse, attempts: int) -> Acknowledgement:
         message, code = envelope["error"], envelope.get("code")
     if message is None:
         message = response.reason_phrase.strip() or _status_text(response.status_code)
+    if response.status_code == 422:
+        errors = envelope.get("errors") if isinstance(envelope, dict) else None
+        raise ContractError(
+            status_code=422,
+            message=message,
+            code=code,
+            raw_body=response.body,
+            attempts=attempts,
+            errors=_issues(errors),
+        )
     error_type: type[HttpError] = {401: AuthenticationError, 404: EventDefinitionNotFoundError}.get(
         response.status_code, ApiError
     )
@@ -125,10 +136,14 @@ def _acknowledgement(response: ReceivedResponse, attempts: int) -> Acknowledgeme
             raw_body=body,
             attempts=attempts,
             cause=response.body_read_failure,
+            status_code=response.status_code,
         )
     if response.body_truncated:
         raise ResponseDecodeError(
-            f"response body exceeds {MAX_RESPONSE_BYTES} bytes", raw_body=body, attempts=attempts
+            f"response body exceeds {MAX_RESPONSE_BYTES} bytes",
+            raw_body=body,
+            attempts=attempts,
+            status_code=response.status_code,
         )
     envelope = _parse(body)
     data = envelope.get("data") if isinstance(envelope, dict) else None
@@ -151,10 +166,41 @@ def _acknowledgement(response: ReceivedResponse, attempts: int) -> Acknowledgeme
             event_key=data["event_key"],
             validated_properties=tuple(properties),
             raw_body=body,
+            event_id=data["event_id"] if isinstance(data.get("event_id"), str) and data["event_id"] else None,
+            duplicate=data.get("duplicate") is True,
+            contract_version=_contract_version(data.get("contract_version")),
+            warnings=_issues(data.get("warnings")),
         )
     raise ResponseDecodeError(
-        "response body is not a valid success envelope", raw_body=body, attempts=attempts
+        "response body is not a valid success envelope",
+        raw_body=body,
+        attempts=attempts,
+        status_code=response.status_code,
     )
+
+
+def _contract_version(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _issues(values: object) -> tuple[Issue, ...]:
+    """Read a list of issues; entries without a string code and message are skipped."""
+    if not isinstance(values, list):
+        return ()
+    issues: list[Issue] = []
+    for value in values:
+        if not isinstance(value, dict):
+            continue
+        code, message = value.get("code"), value.get("message")
+        if not isinstance(code, str) or not isinstance(message, str):
+            continue
+        optional = {
+            name: value[name]
+            for name in ("property", "expected", "received", "hint")
+            if isinstance(value.get(name), str)
+        }
+        issues.append(Issue(code=code, message=message, **optional))
+    return tuple(issues)
 
 
 def _parse(body: bytes) -> object:

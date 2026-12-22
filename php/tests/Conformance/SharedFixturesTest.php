@@ -11,10 +11,15 @@ use Cekat\EventSdk\Context\VisitorContext;
 use Cekat\EventSdk\EventInput;
 use Cekat\EventSdk\Exception\ApiException;
 use Cekat\EventSdk\Exception\AuthenticationException;
+use Cekat\EventSdk\Exception\ContractException;
 use Cekat\EventSdk\Exception\EventDefinitionNotFoundException;
 use Cekat\EventSdk\Exception\ResponseDecodeException;
 use Cekat\EventSdk\Exception\TransportException;
 use Cekat\EventSdk\Exception\ValidationException;
+use Cekat\EventSdk\Issue;
+use Cekat\EventSdk\Item;
+use Cekat\EventSdk\Order;
+use Cekat\EventSdk\Subscription;
 use Cekat\EventSdk\Tests\Support\RecordingSleeper;
 use Cekat\EventSdk\Transport\GuzzleTransport;
 use Cekat\EventSdk\Transport\Transport;
@@ -33,7 +38,6 @@ final class SharedFixturesTest extends TestCase
 {
     private const SCHEMA_BASE = 'https://schemas.cekat.ai/event-sdk/conformance/';
     private const REQUIRED_ENV = ['CEKAT_CONFORMANCE_BASE_URL', 'CEKAT_CONFORMANCE_CONTROL_URL', 'CEKAT_CONFORMANCE_ACCESS_TOKEN', 'CEKAT_CONFORMANCE_FIXTURES'];
-    private const EVENT_ID = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/';
     private const OCCURRED_AT = '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/';
     private const USER_AGENT = '/^cekat-event-sdk-php\/\d+\.\d+\.\d+\S*( .+)?$/';
 
@@ -56,7 +60,7 @@ final class SharedFixturesTest extends TestCase
                 $case->expect->request->extra = true;
             },
             static function (\stdClass $case): void {
-                unset($case->operation->currency);
+                unset($case->operation->input);
             },
             static function (\stdClass $case): void {
                 $case->expect->jitter_bounds_ms = [[0, 101], [0, 200]];
@@ -192,17 +196,69 @@ final class SharedFixturesTest extends TestCase
             contactName: $source->contact_name ?? null,
             visitorId: $source->visitor_id ?? null,
             properties: isset($operation->properties_recipe) ? self::recipeProperties($operation->properties_recipe) : ($source->properties ?? null),
-            eventId: $source->event_id ?? null,
             occurredAt: isset($source->occurred_at) ? new \DateTimeImmutable($source->occurred_at) : null,
         );
 
         return match ($operation->name) {
             'user_registration' => $client->userRegistration($event),
             'user_login' => $client->userLogin($event),
-            'order_created' => $client->orderCreated($operation->amount, $operation->currency, $event),
-            'order_paid' => $client->orderPaid($operation->amount, $operation->currency, $event),
+            'form_submitted' => $client->formSubmitted($event),
+            'order_created' => $client->orders->created(self::order($operation->input), $event),
+            'order_paid' => $client->orders->paid(self::order($operation->input), $event),
+            'order_canceled' => $client->orders->canceled(self::order($operation->input), $event),
+            'order_refunded' => $client->orders->refunded(self::order($operation->input), $event),
+            'subscription_started' => $client->subscriptions->started(self::subscription($operation->input), $event),
+            'subscription_changed' => $client->subscriptions->changed(self::subscription($operation->input), $event),
+            'subscription_canceled' => $client->subscriptions->canceled(self::subscription($operation->input), $event),
             'custom_event' => $client->customEvent($operation->event_key, $event),
         };
+    }
+
+    /** A fixture that omits the required ID tests the SDK's own check, so pass it blank. */
+    private static function order(\stdClass $input): Order
+    {
+        $arguments = self::arguments($input);
+        if (isset($arguments['items'])) {
+            $arguments['items'] = array_map(static fn(\stdClass $item): Item => new Item(...self::arguments($item)), $arguments['items']);
+        }
+
+        return new Order(...($arguments + ['orderId' => '']));
+    }
+
+    private static function subscription(\stdClass $input): Subscription
+    {
+        return new Subscription(...(self::arguments($input) + ['subscriptionId' => '']));
+    }
+
+    /**
+     * Maps snake_case fixture fields to named constructor arguments; date-time strings become dates.
+     *
+     * @return array<string, mixed>
+     */
+    private static function arguments(\stdClass $input): array
+    {
+        $arguments = [];
+        foreach (get_object_vars($input) as $name => $value) {
+            if (is_string($value) && preg_match('/_at$/', $name) === 1) {
+                $value = new \DateTimeImmutable($value);
+            }
+            $arguments[lcfirst(str_replace('_', '', ucwords($name, '_')))] = $value;
+        }
+
+        return $arguments;
+    }
+
+    /**
+     * @return list<Issue>
+     */
+    private static function issues(mixed $values): array
+    {
+        $issues = [];
+        foreach (is_array($values) ? $values : [] as $value) {
+            $issues[] = new Issue($value->code, $value->message, $value->property ?? null, $value->expected ?? null, $value->received ?? null, $value->hint ?? null);
+        }
+
+        return $issues;
     }
 
     /** @return array<string, mixed> */
@@ -241,12 +297,17 @@ final class SharedFixturesTest extends TestCase
                 self::assertSame($expect->acknowledgement->message, $result->message, $id);
                 self::assertSame($expect->acknowledgement->event_key, $result->eventKey, $id);
                 self::assertSame($expect->acknowledgement->validated_properties, $result->validatedProperties, $id);
+                self::assertSame($expect->acknowledgement->event_id ?? null, $result->eventId, $id);
+                self::assertSame($expect->acknowledgement->duplicate ?? false, $result->duplicate, $id);
+                self::assertSame($expect->acknowledgement->contract_version ?? null, $result->contractVersion, $id);
+                self::assertEquals(self::issues($expect->acknowledgement->warnings ?? []), $result->warnings, $id);
             }
         } else {
             $class = match ($expect->result) {
                 'validation_error' => ValidationException::class,
                 'authentication_error' => AuthenticationException::class,
                 'event_definition_not_found_error' => EventDefinitionNotFoundException::class,
+                'contract_error' => ContractException::class,
                 'api_error' => ApiException::class,
                 'transport_error' => TransportException::class,
                 'response_decode_error' => ResponseDecodeException::class,
@@ -270,10 +331,13 @@ final class SharedFixturesTest extends TestCase
                 }
                 $this->assertRetainedBody($expect, $error->rawBody, $expandedBody, $id);
             }
+            if ($error instanceof ContractException) {
+                self::assertEquals(self::issues($expect->contract_errors), $error->errors, $id);
+            }
             if ($error instanceof ResponseDecodeException) {
                 self::assertSame($expect->attempts, $error->attempts, $id);
                 self::assertFalse($error->deliveryOutcomeUnknown, $id);
-                self::assertSame(200, $error->statusCode, $id);
+                self::assertSame($expect->status ?? 200, $error->statusCode, $id);
                 $this->assertRetainedBody($expect, $error->rawBody, $expandedBody, $id);
             }
             if ($error instanceof TransportException) {
@@ -341,20 +405,18 @@ final class SharedFixturesTest extends TestCase
             self::assertSame([$expect->request->authorization], $entry->headers->authorization);
 
             $actual = self::decode($entry->body);
-            foreach (['event_id', 'occurred_at'] as $field) {
+            self::assertObjectNotHasProperty('event_id', $actual, $fixture->id);
+            self::assertObjectNotHasProperty('is_common', $actual, $fixture->id);
+            foreach (['occurred_at'] as $field) {
                 if (property_exists($expect->request->payload, $field)) {
                     continue;
                 }
                 $value = $actual->{$field} ?? null;
                 self::assertIsString($value, $fixture->id . ' ' . $field);
-                if ($field === 'event_id') {
-                    self::assertMatchesRegularExpression(self::EVENT_ID, $value);
-                } else {
-                    self::assertMatchesRegularExpression(self::OCCURRED_AT, $value);
-                    $timestamp = (float) (new \DateTimeImmutable($value))->format('U.u');
-                    self::assertGreaterThanOrEqual($started - 1, $timestamp);
-                    self::assertLessThanOrEqual($finished + 1, $timestamp);
-                }
+                self::assertMatchesRegularExpression(self::OCCURRED_AT, $value);
+                $timestamp = (float) (new \DateTimeImmutable($value))->format('U.u');
+                self::assertGreaterThanOrEqual($started - 1, $timestamp);
+                self::assertLessThanOrEqual($finished + 1, $timestamp);
                 if (isset($generated[$field])) {
                     self::assertSame($generated[$field], $value, $fixture->id . ' reuses ' . $field);
                 }

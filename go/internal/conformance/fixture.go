@@ -43,19 +43,17 @@ type inboundRecipe struct {
 	AmbientVisitorID *string `json:"ambient_visitor_id"`
 }
 type operation struct {
-	Name             string      `json:"name"`
-	EventKey         *string     `json:"event_key"`
-	Amount           *float64    `json:"amount"`
-	Currency         *string     `json:"currency"`
-	Event            eventRecipe `json:"event"`
-	PropertiesRecipe *string     `json:"properties_recipe"`
+	Name             string          `json:"name"`
+	EventKey         *string         `json:"event_key"`
+	Input            json.RawMessage `json:"input"`
+	Event            eventRecipe     `json:"event"`
+	PropertiesRecipe *string         `json:"properties_recipe"`
 }
 type eventRecipe struct {
 	Email       *string        `json:"email"`
 	PhoneNumber *string        `json:"phone_number"`
 	ContactName *string        `json:"contact_name"`
 	VisitorID   *string        `json:"visitor_id"`
-	EventID     *string        `json:"event_id"`
 	OccurredAt  *string        `json:"occurred_at"`
 	Properties  map[string]any `json:"properties"`
 }
@@ -85,6 +83,7 @@ type expectation struct {
 	ErrorMessage      *string          `json:"error_message"`
 	ServerError       *string          `json:"server_error"`
 	ServerCode        *string          `json:"server_code"`
+	ContractErrors    []issueRecord    `json:"contract_errors"`
 	RetainedBodyBytes *int             `json:"retained_body_bytes"`
 	ObservedBodyBytes *int             `json:"observed_body_bytes"`
 	BodyTruncated     *bool            `json:"body_truncated"`
@@ -93,10 +92,22 @@ type expectation struct {
 	JitterBounds      [][]int          `json:"jitter_bounds_ms"`
 }
 type ackExpectation struct {
-	Success             bool     `json:"success"`
-	Message             string   `json:"message"`
-	EventKey            string   `json:"event_key"`
-	ValidatedProperties []string `json:"validated_properties"`
+	Success             bool          `json:"success"`
+	Message             string        `json:"message"`
+	EventKey            string        `json:"event_key"`
+	ValidatedProperties []string      `json:"validated_properties"`
+	EventID             string        `json:"event_id"`
+	Duplicate           bool          `json:"duplicate"`
+	ContractVersion     *int          `json:"contract_version"`
+	Warnings            []issueRecord `json:"warnings"`
+}
+type issueRecord struct {
+	Code     string `json:"code"`
+	Property string `json:"property,omitempty"`
+	Expected string `json:"expected,omitempty"`
+	Received string `json:"received,omitempty"`
+	Hint     string `json:"hint,omitempty"`
+	Message  string `json:"message"`
 }
 type expectedRequest struct {
 	Path          string          `json:"path"`
@@ -207,21 +218,21 @@ func validateFixtureShape(data []byte) error {
 	if err := closedObject(root, []string{"schema_version", "id", "description", "kind", "applicability", "client", "inbound", "operation", "responses", "response_body_recipe", "cancellation", "expect"}, []string{"schema_version", "id", "description", "kind", "operation", "expect"}); err != nil {
 		return err
 	}
-	if err := checkObject(root["operation"], []string{"name", "event_key", "amount", "currency", "event", "properties_recipe"}, []string{"name", "event"}); err != nil {
+	if err := checkObject(root["operation"], []string{"name", "event_key", "input", "event", "properties_recipe"}, []string{"name", "event"}); err != nil {
 		return fmt.Errorf("operation: %w", err)
 	}
 	var operation map[string]json.RawMessage
 	_ = json.Unmarshal(root["operation"], &operation)
-	if err := checkObject(operation["event"], []string{"email", "phone_number", "contact_name", "visitor_id", "event_id", "occurred_at", "properties"}, nil); err != nil {
+	if err := checkObject(operation["event"], []string{"email", "phone_number", "contact_name", "visitor_id", "occurred_at", "properties"}, nil); err != nil {
 		return fmt.Errorf("operation.event: %w", err)
 	}
-	if err := checkObject(root["expect"], []string{"result", "attempts", "delivery_outcome_unknown", "acknowledgement", "status", "error_message", "server_error", "server_code", "retained_body_bytes", "observed_body_bytes", "body_truncated", "request", "minimum_retry_delays_ms", "jitter_bounds_ms"}, []string{"result", "attempts"}); err != nil {
+	if err := checkObject(root["expect"], []string{"result", "attempts", "delivery_outcome_unknown", "acknowledgement", "status", "error_message", "server_error", "server_code", "contract_errors", "retained_body_bytes", "observed_body_bytes", "body_truncated", "request", "minimum_retry_delays_ms", "jitter_bounds_ms"}, []string{"result", "attempts"}); err != nil {
 		return fmt.Errorf("expect: %w", err)
 	}
 	var expect map[string]json.RawMessage
 	_ = json.Unmarshal(root["expect"], &expect)
 	if raw, ok := expect["acknowledgement"]; ok {
-		if err := checkObject(raw, []string{"success", "message", "event_key", "validated_properties"}, []string{"success", "message", "event_key", "validated_properties"}); err != nil {
+		if err := checkObject(raw, []string{"success", "message", "event_key", "validated_properties", "event_id", "duplicate", "contract_version", "warnings"}, []string{"success", "message", "event_key", "validated_properties"}); err != nil {
 			return fmt.Errorf("expect.acknowledgement: %w", err)
 		}
 	}
@@ -276,7 +287,7 @@ func closedObject(object map[string]json.RawMessage, allowed, required []string)
 }
 
 func validateFixture(f fixture, filenameID string) error {
-	if f.SchemaVersion != 1 {
+	if f.SchemaVersion != 2 {
 		return fmt.Errorf("unknown schema_version %d", f.SchemaVersion)
 	}
 	if f.ID == "" || f.ID != filenameID {
@@ -288,8 +299,11 @@ func validateFixture(f fixture, filenameID string) error {
 	if !oneOf(f.Kind, "request", "validation", "success", "error", "retry", "cancellation") {
 		return fmt.Errorf("unknown kind %q", f.Kind)
 	}
-	if !oneOf(f.Operation.Name, "user_registration", "user_login", "order_created", "order_paid", "custom_event") {
+	if !oneOf(f.Operation.Name, "user_registration", "user_login", "form_submitted", "custom_event") && !typedOperation(f.Operation.Name) {
 		return fmt.Errorf("unknown operation name %q", f.Operation.Name)
+	}
+	if typedOperation(f.Operation.Name) != (len(f.Operation.Input) > 0) {
+		return fmt.Errorf("operation %q input does not match its form", f.Operation.Name)
 	}
 	if f.Operation.PropertiesRecipe != nil && f.Operation.Event.Properties != nil {
 		return fmt.Errorf("properties recipe cannot accompany literal properties")
@@ -317,13 +331,13 @@ func validateFixture(f fixture, filenameID string) error {
 			return err
 		}
 	}
-	if !oneOf(f.Expect.Result, "acknowledgement", "validation_error", "authentication_error", "event_definition_not_found_error", "api_error", "transport_error", "response_decode_error", "caller_cancelled") {
+	if !oneOf(f.Expect.Result, "acknowledgement", "validation_error", "authentication_error", "event_definition_not_found_error", "contract_error", "api_error", "transport_error", "response_decode_error", "caller_cancelled") {
 		return fmt.Errorf("unknown expect.result %q", f.Expect.Result)
 	}
 	if f.Expect.Attempts < 0 {
 		return fmt.Errorf("invalid expected attempts")
 	}
-	if (f.Expect.Result == "api_error" || f.Expect.Result == "authentication_error" || f.Expect.Result == "event_definition_not_found_error") && (f.Expect.ErrorMessage == nil || *f.Expect.ErrorMessage == "") {
+	if (f.Expect.Result == "api_error" || f.Expect.Result == "authentication_error" || f.Expect.Result == "event_definition_not_found_error" || f.Expect.Result == "contract_error") && (f.Expect.ErrorMessage == nil || *f.Expect.ErrorMessage == "") {
 		return fmt.Errorf("HTTP error result requires error_message")
 	}
 	return nil
@@ -409,4 +423,11 @@ func recipeProperties(recipe string) map[string]any {
 	default:
 		panic("validated recipe")
 	}
+}
+
+// typedOperation reports whether name is an order or subscription operation,
+// which takes a typed input.
+func typedOperation(name string) bool {
+	return oneOf(name, "order_created", "order_paid", "order_canceled", "order_refunded",
+		"subscription_started", "subscription_changed", "subscription_canceled")
 }

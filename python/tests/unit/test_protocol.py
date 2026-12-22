@@ -90,7 +90,7 @@ def test_structured_errors(status: int, error_type: type[ApiError]) -> None:
     ("body", "reason", "status", "message"),
     [
         ("not json", "", 418, "I'm a teapot"),
-        ('{"success":false,"error":""}', "", 422, "Unprocessable Content"),
+        ('{"success":false,"error":""}', "", 409, "Conflict"),
         ('{"success":false,"error":"x","code":5}', "", 413, "Content Too Large"),
         ('{"success":true,"error":"x"}', "Custom Reason", 400, "Custom Reason"),
         ("", "", 599, "HTTP 599"),

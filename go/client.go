@@ -10,58 +10,40 @@ import (
 	"golang.cekat.ai/event-sdk/internal/retryobserver"
 )
 
-const ingestPath = "/api/events/ingest"
+const ingestPath = "/api/v2/events/ingest"
 
-// UserRegistration submits the common user_registration event.
+// UserRegistration submits the predefined user_registration event.
 func (c *Client) UserRegistration(ctx context.Context, event Event) (*Acknowledgement, error) {
-	return c.track(ctx, "user_registration", true, event)
+	return c.track(ctx, "user_registration", event)
 }
 
-// UserLogin submits the common user_login event.
+// UserLogin submits the predefined user_login event.
 func (c *Client) UserLogin(ctx context.Context, event Event) (*Acknowledgement, error) {
-	return c.track(ctx, "user_login", true, event)
+	return c.track(ctx, "user_login", event)
 }
 
-// OrderCreated submits the common order_created event with the same amount and currency properties as OrderPaid.
-func (c *Client) OrderCreated(ctx context.Context, amount float64, currency string, event Event) (*Acknowledgement, error) {
-	event, err := withOrderPaidProperties(amount, currency, event)
-	if err != nil {
-		return nil, err
-	}
-	return c.track(ctx, "order_created", true, event)
-}
-
-// FormSubmitted submits the common form_submitted event.
+// FormSubmitted submits the predefined form_submitted event.
 func (c *Client) FormSubmitted(ctx context.Context, event Event) (*Acknowledgement, error) {
-	return c.track(ctx, "form_submitted", true, event)
+	return c.track(ctx, "form_submitted", event)
 }
 
-// OrderPaid submits the common order_paid event. The required amount and
-// currency are sent as the "amount" and "currency" properties; event.Properties
-// must not already contain either key. amount must be finite and currency must
-// not be blank. Currency codes are not validated by the SDK.
-func (c *Client) OrderPaid(ctx context.Context, amount float64, currency string, event Event) (*Acknowledgement, error) {
-	event, err := withOrderPaidProperties(amount, currency, event)
-	if err != nil {
-		return nil, err
-	}
-	return c.track(ctx, "order_paid", true, event)
-}
-
-// CustomEvent submits event using its caller-provided event key.
+// CustomEvent submits event using its caller-provided event key, which must
+// be defined for the business in Cekat. Order and subscription keys are
+// predefined: use Orders and Subscriptions for them.
 func (c *Client) CustomEvent(ctx context.Context, eventKey string, event Event) (*Acknowledgement, error) {
-	return c.track(ctx, eventKey, false, event)
+	return c.track(ctx, eventKey, event)
 }
 
-func (c *Client) track(ctx context.Context, eventKey string, isCommon bool, event Event) (*Acknowledgement, error) {
+func (c *Client) track(ctx context.Context, eventKey string, event Event) (*Acknowledgement, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	payload, err := buildPayload(ctx, eventKey, isCommon, event)
+	payload, err := buildPayload(ctx, eventKey, event)
 	if err != nil {
 		return nil, err
 	}
-	// The body is encoded once so every retry sends the same event ID and timestamp.
+	// The body is encoded once so every retry sends the same timestamp; Cekat
+	// derives order and subscription event IDs from it and the natural key.
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, &ValidationError{Message: "event payload is not JSON-compatible"}

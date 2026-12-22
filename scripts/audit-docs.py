@@ -44,7 +44,7 @@ AUDITED = ("README.md", *ROOT_DOCUMENTS, CONFORMANCE_GUIDE, *LANGUAGE_READMES)
 
 REQUIRED_TERMS = {
     "docs/sdk-contract.md": [
-        "https://t.cekat.ai", "/api/events/ingest", "Authorization: Bearer", "business_id", "User-Agent: cekat-event-sdk-",
+        "https://t.cekat.ai", "/api/v2/events/ingest", "Authorization: Bearer", "business_id", "User-Agent: cekat-event-sdk-",
         "user_registration", "user_login", "order_created", "order_paid", "is_common", "event_id", "occurred_at",
         "asynchronous processing", "ValidationError", "AuthenticationError", "EventDefinitionNotFoundError",
         "ApiError", "TransportError", "ResponseDecodeError", "conformance/README.md",

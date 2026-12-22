@@ -1,0 +1,36 @@
+{
+  "schema_version": 2,
+  "id": "request-v2-order-paid-free",
+  "description": "A free order sends amount 0 instead of leaving it out.",
+  "kind": "request",
+  "operation": {
+    "name": "order_paid",
+    "input": {
+      "order_id": "INV-FREE-1",
+      "amount": 0,
+      "currency": "IDR",
+      "coupon_code": "FREE100"
+    },
+    "event": {
+      "email": "buyer@example.com"
+    }
+  },
+  "expect": {
+    "result": "acknowledgement",
+    "attempts": 1,
+    "request": {
+      "path": "/api/v2/events/ingest",
+      "authorization": "Bearer conformance-token",
+      "payload": {
+        "event_key": "order_paid",
+        "email": "buyer@example.com",
+        "properties": {
+          "order_id": "INV-FREE-1",
+          "amount": 0,
+          "currency": "IDR",
+          "coupon_code": "FREE100"
+        }
+      }
+    }
+  }
+}

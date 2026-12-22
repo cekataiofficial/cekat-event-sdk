@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "id": "validation-subscription-started-missing-plan",
+  "description": "subscription_started requires a plan or plan ID before any request.",
+  "kind": "validation",
+  "operation": {
+    "name": "subscription_started",
+    "input": {
+      "subscription_id": "SUB-1"
+    },
+    "event": {
+      "email": "buyer@example.com"
+    }
+  },
+  "expect": {
+    "result": "validation_error",
+    "attempts": 0
+  }
+}

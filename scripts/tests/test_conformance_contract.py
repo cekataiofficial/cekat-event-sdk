@@ -49,7 +49,7 @@ def call(url, body=None, method="POST"):
 # Exercise this language's private mock: reset, queue, ingest, and read a journal that starts at 1.
 call(control + "/__control/reset", b"")
 call(control + "/__control/responses", json.dumps({"responses": [{"status": 200, "body": "{}"}]}).encode())
-call(base + "/api/events/ingest", json.dumps({"event_key": "probe", "email": language}).encode())
+call(base + "/api/v2/events/ingest", json.dumps({"event_key": "probe", "email": language}).encode())
 _, journal = call(control + "/__control/requests", method="GET")
 entries = json.loads(journal)["requests"]
 assert [entry["sequence"] for entry in entries] == [1], entries

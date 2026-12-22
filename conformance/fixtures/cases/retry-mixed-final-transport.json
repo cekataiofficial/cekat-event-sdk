@@ -1,17 +1,17 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "retry-mixed-final-transport",
   "description": "Mixed 500 and transport failures surface the final transport error.",
   "kind": "retry",
   "operation": {
     "name": "order_paid",
-    "amount": 125.75,
-    "currency": "IDR",
+    "input": {
+      "order_id": "ord-paid",
+      "amount": 125.75,
+      "currency": "IDR"
+    },
     "event": {
-      "email": "buyer@example.com",
-      "properties": {
-        "order_id": "ord-paid"
-      }
+      "email": "buyer@example.com"
     }
   },
   "responses": [
@@ -46,11 +46,10 @@
       ]
     ],
     "request": {
-      "path": "/api/events/ingest",
+      "path": "/api/v2/events/ingest",
       "authorization": "Bearer conformance-token",
       "payload": {
         "event_key": "order_paid",
-        "is_common": true,
         "email": "buyer@example.com",
         "properties": {
           "order_id": "ord-paid",

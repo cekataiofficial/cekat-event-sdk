@@ -5,7 +5,7 @@ import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { createClientForTesting, type Client } from '../../src/node/client.js';
-import { ApiError, AuthenticationError, EventDefinitionNotFoundError, ResponseDecodeError, TransportError, ValidationError } from '../../src/node/errors.js';
+import { ApiError, AuthenticationError, ContractError, EventDefinitionNotFoundError, ResponseDecodeError, TransportError, ValidationError } from '../../src/node/errors.js';
 import { runWithVisitorFromHeaders, runWithVisitorId } from '../../src/node/visitor-context.js';
 import type { BoundedBody } from '../../src/node/body.js';
 import { SDK_VERSION } from '../../src/node/version.js';
@@ -91,7 +91,6 @@ function eventFor(fixture: Fixture): Record<string, any> {
   if ('phone_number' in event) { event.phoneNumber = event.phone_number; delete event.phone_number; }
   if ('contact_name' in event) { event.contactName = event.contact_name; delete event.contact_name; }
   if ('visitor_id' in event) { event.visitorId = event.visitor_id; delete event.visitor_id; }
-  if ('event_id' in event) { event.eventId = event.event_id; delete event.event_id; }
   if ('occurred_at' in event) { event.occurredAt = new Date(event.occurred_at); delete event.occurred_at; }
   return event;
 }
@@ -104,11 +103,24 @@ function propertiesFor(recipe: string): any {
     default: throw new Error(`unknown properties recipe ${recipe}`);
   }
 }
+const DATE_INPUTS = new Set(['payment_due_at', 'period_start', 'period_end', 'trial_ends_at', 'ends_at']);
+/** Maps a fixture's snake_case typed input to the SDK's camelCase input, with Date values. */
+function typedInput(value: any, key = ''): any {
+  if (Array.isArray(value)) return value.map((item) => typedInput(item));
+  if (DATE_INPUTS.has(key)) return new Date(value);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([name, nested]) => [name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase()), typedInput(nested, name)]));
+}
 function dispatch(client: Client, fixture: Fixture, signal?: AbortSignal) {
   const event = eventFor(fixture); const options = signal === undefined ? undefined : { signal };
+  const input = typedInput(fixture.operation.input);
   switch (fixture.operation.name) {
     case 'user_registration': return client.userRegistration(event, options); case 'user_login': return client.userLogin(event, options);
-    case 'order_created': return client.orderCreated(fixture.operation.amount, fixture.operation.currency, event, options); case 'order_paid': return client.orderPaid(fixture.operation.amount, fixture.operation.currency, event, options);
+    case 'form_submitted': return client.formSubmitted(event, options);
+    case 'order_created': return client.orders.created(input, event, options); case 'order_paid': return client.orders.paid(input, event, options);
+    case 'order_canceled': return client.orders.canceled(input, event, options); case 'order_refunded': return client.orders.refunded(input, event, options);
+    case 'subscription_started': return client.subscriptions.started(input, event, options); case 'subscription_changed': return client.subscriptions.changed(input, event, options);
+    case 'subscription_canceled': return client.subscriptions.canceled(input, event, options);
     case 'custom_event': return client.customEvent(fixture.operation.event_key, event, options);
     default: throw new Error(`unknown operation ${fixture.operation.name}`);
   }
@@ -129,11 +141,19 @@ function assertResult(fixture: Fixture, result: unknown, error: unknown, observe
   if (expected.result === 'acknowledgement') {
     expect(error).toBeUndefined();
     expect(result).toMatchObject(expected.acknowledgement === undefined ? { success: true } : { success: true, message: expected.acknowledgement.message, eventKey: expected.acknowledgement.event_key, validatedProperties: expected.acknowledgement.validated_properties });
+    if (expected.acknowledgement !== undefined) {
+      const ack = result as any;
+      expect(ack.eventId).toBe(expected.acknowledgement.event_id);
+      expect(ack.duplicate).toBe(expected.acknowledgement.duplicate ?? false);
+      expect(ack.contractVersion).toBe(expected.acknowledgement.contract_version);
+      expect(ack.warnings).toEqual(expected.acknowledgement.warnings ?? []);
+    }
   } else {
     expect(error).toBeDefined();
     if (expected.result === 'validation_error') expect(error).toBeInstanceOf(ValidationError);
     else if (expected.result === 'authentication_error') expect(error).toBeInstanceOf(AuthenticationError);
     else if (expected.result === 'event_definition_not_found_error') expect(error).toBeInstanceOf(EventDefinitionNotFoundError);
+    else if (expected.result === 'contract_error') { expect(error).toBeInstanceOf(ContractError); expect((error as ContractError).errors).toEqual(expected.contract_errors); }
     else if (expected.result === 'api_error') expect(error).toBeInstanceOf(ApiError);
     else if (expected.result === 'transport_error') expect(error).toBeInstanceOf(TransportError);
     else if (expected.result === 'response_decode_error') expect(error).toBeInstanceOf(ResponseDecodeError);
@@ -158,7 +178,6 @@ function assertResult(fixture: Fixture, result: unknown, error: unknown, observe
     expect(observedBodies[0]?.bodyTruncated).toBe(expected.body_truncated);
   }
 }
-const GENERATED_EVENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const CANONICAL_OCCURRED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const USER_AGENT = /^cekat-event-sdk-node\/\d+\.\d+\.\d+\S*( .+)?$/;
 // The runtime token must name the runtime actually executing the SDK: Bun also reports a Node version.
@@ -172,15 +191,14 @@ async function assertJournal(fixture: Fixture, window: { started: number; finish
     expect(entry).toMatchObject({ sequence: index + 1, method: 'POST', path: fixture.expect.request.path });
     expect(entry.headers.authorization).toEqual([fixture.expect.request.authorization]);
     const actual = JSON.parse(entry.body);
-    for (const field of ['event_id', 'occurred_at']) {
+    expect(actual).not.toHaveProperty('event_id');
+    expect(actual).not.toHaveProperty('is_common');
+    for (const field of ['occurred_at']) {
       if (field in fixture.expect.request.payload) continue;
       const value = actual[field];
-      if (field === 'event_id') expect(value).toMatch(GENERATED_EVENT_ID);
-      else {
-        expect(value).toMatch(CANONICAL_OCCURRED_AT);
-        expect(Date.parse(value)).toBeGreaterThanOrEqual(window.started - 1_000);
-        expect(Date.parse(value)).toBeLessThanOrEqual(window.finished + 1_000);
-      }
+      expect(value).toMatch(CANONICAL_OCCURRED_AT);
+      expect(Date.parse(value)).toBeGreaterThanOrEqual(window.started - 1_000);
+      expect(Date.parse(value)).toBeLessThanOrEqual(window.finished + 1_000);
       if (generated.has(field)) expect(value).toBe(generated.get(field));
       generated.set(field, value);
       delete actual[field];
@@ -194,7 +212,7 @@ async function assertJournal(fixture: Fixture, window: { started: number; finish
  * Runtime limitation (conformance/README.md, "Runtime limitations"): Bun before 1.4 rejects fetch()
  * when a connection closes after the headers but before the complete body, so the SDK cannot see the
  * received 200. Only for that fixture shape on those Bun releases, the runner accepts the documented
- * fallback: the attempt is classified as a transport failure and retried with the same event_id.
+ * fallback: the attempt is classified as a transport failure and retried with the same payload.
  */
 const LEGACY_BUN_TRUNCATED_RESPONSE = 'bun-before-1.4-truncated-response';
 function isTruncatedSuccessFixture(fixture: Fixture): boolean {
@@ -221,7 +239,7 @@ async function assertLegacyBunTruncatedFallback(fixture: Fixture, result: unknow
     expect(delay).toBeGreaterThanOrEqual(0);
     expect(delay).toBeLessThanOrEqual(retryDelayBoundMs(index + 1));
   }
-  // Every retry carries the identical payload, event_id, and occurred_at.
+  // Every retry carries the identical payload and occurred_at.
   await assertJournal(fixture, window, attempts);
 }
 /** Executes one fixture; returns a runtime-deviation label when a documented limitation was accepted. */

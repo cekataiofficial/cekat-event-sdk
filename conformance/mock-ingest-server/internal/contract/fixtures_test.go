@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -126,10 +127,10 @@ func validateConformanceReadme(readme string) error {
 	if err := require("Delivery semantics", "3 seconds per network attempt", "Default retry count is 2 after the initial attempt", "Retry transport failures, eligible timeouts while caller cancellation is inactive, and HTTP `429`, `500`, `502`, `503`, and `504`", "[0,100ms]", "[0,200ms]", "min(100ms * 2^(n-1), 1000ms)", "exceeds **5 seconds**, do not retry", "is a response-decode error with known delivery outcome and is never retried", "Retain at most 65,536 response bytes", "Read one additional byte to determine truncation", "simulates transport behavior but does not decide SDK error types"); err != nil {
 		return err
 	}
-	if err := require("Operation arguments", "`order_created` and `order_paid` each take two required arguments", "`properties.amount` and `properties.currency`", "validation error rather than being silently overwritten", "differ only in their fixed event key"); err != nil {
+	if err := require("Operation arguments", "each take a typed input in addition to the event", "`operation.input`, in wire (snake_case) keys", "validation error rather than being silently overwritten", "so `0` records a free order", "checked by the server only", "is never retried", "`duplicate: true` is a success"); err != nil {
 		return err
 	}
-	if err := require("Event identity, timestamp, and client identification", "lowercase random (version 4) UUID", "UTC RFC 3339 with exactly millisecond precision", "identical in every retry attempt", "User-Agent: cekat-event-sdk-<language>/<semver>"); err != nil {
+	if err := require("Event identity, timestamp, and client identification", "Payloads carry no `event_id` and no `is_common`", "UTC RFC 3339 with exactly millisecond precision", "identical in every retry attempt", "A journaled `event_id` or `is_common` fails the case", "User-Agent: cekat-event-sdk-<language>/<semver>"); err != nil {
 		return err
 	}
 	if err := require("Mock control API", "POST /__control/reset", "POST /__control/responses", "GET /__control/requests", "Reset before each fixture case and inspect this journal after each fixture case"); err != nil {
@@ -201,8 +202,8 @@ func loadCases(t *testing.T) map[string]map[string]any {
 
 func TestCaseIDsAndTokens(t *testing.T) {
 	cases := loadCases(t)
-	if len(cases) != 59 {
-		t.Errorf("discovered %d conformance cases, want 59", len(cases))
+	if len(cases) != 72 {
+		t.Errorf("discovered %d conformance cases, want 72", len(cases))
 	}
 	ids := make(map[string]string, len(cases))
 
@@ -221,8 +222,8 @@ func TestCaseIDsAndTokens(t *testing.T) {
 		}
 		ids[id] = path
 
-		if version, ok := fixture["schema_version"].(float64); !ok || version != 1 {
-			t.Errorf("%s schema_version = %v, want 1", path, fixture["schema_version"])
+		if version, ok := fixture["schema_version"].(float64); !ok || version != 2 {
+			t.Errorf("%s schema_version = %v, want 2", path, fixture["schema_version"])
 		}
 		checkAuthorizationValues(t, path, "", fixture)
 	}
@@ -247,15 +248,22 @@ func checkAuthorizationValues(t *testing.T, path, key string, value any) {
 	}
 }
 
+// TestOrderOperationArguments checks that the typed input of an order or
+// subscription operation reaches the wire as properties: every input key is a
+// payload property, with date-times normalized to UTC milliseconds.
 func TestOrderOperationArguments(t *testing.T) {
 	compiler := newSchemaCompiler(t)
 	schema, err := compiler.Compile(conformanceCaseSchemaURI)
 	if err != nil {
 		t.Fatal(err)
 	}
+	typed := map[string]bool{"order_created": true, "order_paid": true, "order_canceled": true, "order_refunded": true,
+		"subscription_started": true, "subscription_changed": true, "subscription_canceled": true}
+	dateTimes := map[string]bool{"payment_due_at": true, "period_start": true, "period_end": true, "trial_ends_at": true, "ends_at": true}
 	for path, fixture := range loadCases(t) {
 		operation, _ := fixture["operation"].(map[string]any)
-		if operation["name"] != "order_paid" && operation["name"] != "order_created" {
+		name, _ := operation["name"].(string)
+		if !typed[name] {
 			continue
 		}
 		request, hasRequest := fixtureExpect(fixture)["request"].(map[string]any)
@@ -264,34 +272,40 @@ func TestOrderOperationArguments(t *testing.T) {
 		}
 		payload, _ := request["payload"].(map[string]any)
 		properties, _ := payload["properties"].(map[string]any)
-		if properties["amount"] != operation["amount"] || properties["currency"] != operation["currency"] {
-			t.Errorf("%s payload properties = %v, want amount %v and currency %v from operation arguments", path, properties, operation["amount"], operation["currency"])
+		input, _ := operation["input"].(map[string]any)
+		for key, value := range input {
+			if dateTimes[key] {
+				parsed, err := time.Parse(time.RFC3339Nano, value.(string))
+				if err != nil || properties[key] != parsed.UTC().Format("2006-01-02T15:04:05.000Z") {
+					t.Errorf("%s property %s = %v, want %v in UTC milliseconds", path, key, properties[key], value)
+				}
+				continue
+			}
+			if !equalJSON(properties[key], value) {
+				t.Errorf("%s property %s = %v, want typed input %v", path, key, properties[key], value)
+			}
 		}
 	}
 
 	base := loadCases(t)
-	var orderCreated, orderPaid, userLogin map[string]any
+	var orderPaid, userLogin map[string]any
 	for _, fixture := range base {
 		switch fixture["id"] {
-		case "request-common-order-created":
-			orderCreated = fixture
 		case "request-common-order-paid":
 			orderPaid = fixture
 		case "request-common-user-login":
 			userLogin = fixture
 		}
 	}
-	for name, fixture := range map[string]map[string]any{"order_created": orderCreated, "order_paid": orderPaid} {
-		missing := cloneJSON(t, fixture)
-		delete(missing["operation"].(map[string]any), "currency")
-		if err := schema.Validate(missing); err == nil {
-			t.Errorf("%s without currency unexpectedly satisfied the schema", name)
-		}
+	missing := cloneJSON(t, orderPaid)
+	delete(missing["operation"].(map[string]any), "input")
+	if err := schema.Validate(missing); err == nil {
+		t.Error("order_paid without input unexpectedly satisfied the schema")
 	}
 	forbidden := cloneJSON(t, userLogin)
-	forbidden["operation"].(map[string]any)["amount"] = 1.0
+	forbidden["operation"].(map[string]any)["input"] = map[string]any{"amount": 1.0}
 	if err := schema.Validate(forbidden); err == nil {
-		t.Error("user_login with amount unexpectedly satisfied the schema")
+		t.Error("user_login with input unexpectedly satisfied the schema")
 	}
 }
 
@@ -309,7 +323,8 @@ func cloneJSON(t *testing.T, value map[string]any) map[string]any {
 }
 
 func TestRequestOperationCoverage(t *testing.T) {
-	want := []string{"custom_event", "order_created", "order_paid", "user_login", "user_registration"}
+	want := []string{"custom_event", "form_submitted", "order_canceled", "order_created", "order_paid", "order_refunded",
+		"subscription_canceled", "subscription_changed", "subscription_started", "user_login", "user_registration"}
 	seen := make(map[string]bool)
 	for path, fixture := range loadCases(t) {
 		if fixture["kind"] != "request" {
@@ -371,7 +386,13 @@ func TestRequiredBehaviorCoverage(t *testing.T) {
 		"retry-502-503-504-exhausted",
 		"retry-500-body-interrupted-success",
 		"success-body-interrupted",
-		"request-explicit-event-id-occurred-at",
+		"request-explicit-occurred-at",
+		"request-v2-order-paid-items",
+		"request-v2-order-paid-free",
+		"error-422-contract",
+		"success-v2-duplicate-warnings",
+		"validation-order-paid-missing-order-id",
+		"validation-subscription-started-missing-plan",
 		"validation-order-created-blank-currency",
 		"validation-order-created-properties-conflict",
 		"validation-order-paid-blank-currency",
@@ -391,8 +412,8 @@ func TestRequiredBehaviorCoverage(t *testing.T) {
 			t.Fatalf("required behavior fixture %q is missing", id)
 		}
 	}
-	if len(cases) != 59 {
-		t.Errorf("discovered %d cases, want 59", len(cases))
+	if len(cases) != 72 {
+		t.Errorf("discovered %d cases, want 72", len(cases))
 	}
 
 	assertCanonicalResponse(t, byID["success-valid"])
@@ -692,11 +713,11 @@ func assertExtendedRetrySemantics(t *testing.T, cases map[string]map[string]any,
 	if expect := fixtureExpect(cases["retry-429-retry-after-exceeds-cap"]); expect["status"] != float64(429) || expect["error_message"] != "Too Many Requests" {
 		t.Errorf("retry-429-retry-after-exceeds-cap must expose the 429 status and reason phrase")
 	}
-	explicit := fixtureExpect(cases["request-explicit-event-id-occurred-at"])
+	explicit := fixtureExpect(cases["request-explicit-occurred-at"])
 	request, _ := explicit["request"].(map[string]any)
 	payload, _ := request["payload"].(map[string]any)
-	if payload["event_id"] != "evt-checkout-123" || payload["occurred_at"] != "2026-09-13T01:15:30.250Z" {
-		t.Errorf("request-explicit-event-id-occurred-at must prove trimming and UTC millisecond normalization")
+	if _, sent := payload["event_id"]; sent || payload["occurred_at"] != "2026-09-13T01:15:30.250Z" {
+		t.Errorf("request-explicit-occurred-at must prove UTC millisecond normalization and send no event_id")
 	}
 }
 

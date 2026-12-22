@@ -19,17 +19,15 @@ final class PayloadBuilder
 
     /**
      * @param \Closure(): \DateTimeImmutable|null $now
-     * @param \Closure(): string|null $newEventId
      */
     public function __construct(
         private readonly ?\Closure $now = null,
-        private readonly ?\Closure $newEventId = null,
     ) {}
 
     /**
      * @throws ValidationException
      */
-    public function build(string $eventKey, bool $isCommon, EventInput $event, ?string $ambientVisitorId): string
+    public function build(string $eventKey, EventInput $event, ?string $ambientVisitorId): string
     {
         if (trim($eventKey) === '') {
             throw new ValidationException('event key must not be blank');
@@ -38,12 +36,9 @@ final class PayloadBuilder
             throw new ValidationException('event must include a nonblank email or phone number');
         }
 
-        $eventId = self::trimToNull($event->eventId) ?? ($this->newEventId !== null ? ($this->newEventId)() : self::uuidV4());
         $payload = [
             'event_key' => $eventKey,
-            'event_id' => $eventId,
             'occurred_at' => $this->occurredAt($event->occurredAt),
-            'is_common' => $isCommon,
         ];
         if ($event->email !== null) {
             $payload['email'] = $event->email;
@@ -67,44 +62,6 @@ final class PayloadBuilder
         } catch (\JsonException) {
             throw new ValidationException('event is not JSON-compatible; strings must be valid UTF-8');
         }
-    }
-
-    /**
-     * Returns a copy of $event whose properties include the order_paid arguments.
-     *
-     * @throws ValidationException
-     */
-    public static function withOrderPaidProperties(int|float $amount, string $currency, EventInput $event): EventInput
-    {
-        if (is_float($amount) && !is_finite($amount)) {
-            throw new ValidationException('amount must be a finite number');
-        }
-        if (trim($currency) === '') {
-            throw new ValidationException('currency must not be blank');
-        }
-        $properties = $event->properties instanceof \stdClass ? clone $event->properties : ($event->properties ?? []);
-        foreach (['amount', 'currency'] as $reserved) {
-            if (is_array($properties) ? array_key_exists($reserved, $properties) : property_exists($properties, $reserved)) {
-                throw new ValidationException(sprintf('properties must not contain "%s"; pass it as the orderPaid argument', $reserved));
-            }
-        }
-        if (is_array($properties)) {
-            $properties['amount'] = $amount;
-            $properties['currency'] = $currency;
-        } else {
-            $properties->amount = $amount;
-            $properties->currency = $currency;
-        }
-
-        return new EventInput(
-            email: $event->email,
-            phoneNumber: $event->phoneNumber,
-            contactName: $event->contactName,
-            visitorId: $event->visitorId,
-            properties: $properties,
-            eventId: $event->eventId,
-            occurredAt: $event->occurredAt,
-        );
     }
 
     /**
@@ -199,16 +156,6 @@ final class PayloadBuilder
         }
 
         return $utc->format('Y-m-d\TH:i:s.v\Z');
-    }
-
-    private static function uuidV4(): string
-    {
-        $bytes = random_bytes(16);
-        $bytes[6] = chr((ord($bytes[6]) & 0x0F) | 0x40);
-        $bytes[8] = chr((ord($bytes[8]) & 0x3F) | 0x80);
-        $hex = bin2hex($bytes);
-
-        return sprintf('%s-%s-%s-%s-%s', substr($hex, 0, 8), substr($hex, 8, 4), substr($hex, 12, 4), substr($hex, 16, 4), substr($hex, 20));
     }
 
     private static function trimToNull(?string $value): ?string

@@ -12,11 +12,16 @@ import ai.cekat.events.Acknowledgement;
 import ai.cekat.events.CekatClient;
 import ai.cekat.events.CekatClientOptions;
 import ai.cekat.events.Event;
+import ai.cekat.events.Issue;
+import ai.cekat.events.Item;
+import ai.cekat.events.Order;
+import ai.cekat.events.Subscription;
 import ai.cekat.events.VisitorContext;
 import ai.cekat.events.VisitorRequest;
 import ai.cekat.events.error.ApiException;
 import ai.cekat.events.error.AuthenticationException;
 import ai.cekat.events.error.CekatException;
+import ai.cekat.events.error.ContractException;
 import ai.cekat.events.error.EventDefinitionNotFoundException;
 import ai.cekat.events.error.ResponseDecodeException;
 import ai.cekat.events.error.TransportException;
@@ -29,6 +34,7 @@ import com.networknt.schema.SchemaLocation;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import java.io.IOException;
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -62,7 +68,6 @@ class SharedConformanceTest {
     private static final String SCHEMA_BASE = "https://schemas.cekat.ai/event-sdk/conformance/";
     private static final List<String> PROPERTIES = List.of(
             "cekat.conformance.baseUrl", "cekat.conformance.controlUrl", "cekat.conformance.accessToken", "cekat.conformance.fixtures");
-    private static final Pattern EVENT_ID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
     private static final Pattern OCCURRED_AT = Pattern.compile("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z");
     private static final Pattern USER_AGENT = Pattern.compile("cekat-event-sdk-java/\\d+\\.\\d+\\.\\d+\\S*( .+)?");
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
@@ -92,7 +97,7 @@ class SharedConformanceTest {
                 node -> ((ObjectNode) node.get("responses").get(0)).put("headers", 1),
                 node -> ((ObjectNode) node.get("expect")).put("status", "400"),
                 node -> ((ObjectNode) node.get("expect").get("request")).put("extra", true),
-                node -> ((ObjectNode) node.get("operation")).remove("currency"),
+                node -> ((ObjectNode) node.get("operation")).remove("input"),
                 node -> ((ObjectNode) node.get("expect")).set("jitter_bounds_ms", MAPPER.readTree("[[0,101],[0,200]]")));
         for (java.util.function.Consumer<ObjectNode> mutation : mutations) {
             ObjectNode invalid = (ObjectNode) fixture.deepCopy();
@@ -275,17 +280,101 @@ class SharedConformanceTest {
                     : source.has("properties") ? MAPPER.convertValue(source.get("properties"), Map.class) : Map.of();
             Event event = Event.builder()
                     .email(text(source, "email")).phoneNumber(text(source, "phone_number")).contactName(text(source, "contact_name"))
-                    .visitorId(text(source, "visitor_id")).eventId(text(source, "event_id"))
+                    .visitorId(text(source, "visitor_id"))
                     .occurredAt(source.has("occurred_at") ? OffsetDateTime.parse(source.get("occurred_at").asString()).toInstant() : null)
                     .properties(properties).build();
             return switch (operation.get("name").asString()) {
                 case "user_registration" -> sdk.userRegistration(event);
                 case "user_login" -> sdk.userLogin(event);
-                case "order_created" -> sdk.orderCreated(operation.get("amount").numberValue(), operation.get("currency").asString(), event);
-                case "order_paid" -> sdk.orderPaid(operation.get("amount").numberValue(), operation.get("currency").asString(), event);
+                case "form_submitted" -> sdk.formSubmitted(event);
+                case "order_created" -> sdk.orders().created(order(operation.get("input")), event);
+                case "order_paid" -> sdk.orders().paid(order(operation.get("input")), event);
+                case "order_canceled" -> sdk.orders().canceled(order(operation.get("input")), event);
+                case "order_refunded" -> sdk.orders().refunded(order(operation.get("input")), event);
+                case "subscription_started" -> sdk.subscriptions().started(subscription(operation.get("input")), event);
+                case "subscription_changed" -> sdk.subscriptions().changed(subscription(operation.get("input")), event);
+                case "subscription_canceled" -> sdk.subscriptions().canceled(subscription(operation.get("input")), event);
                 case "custom_event" -> sdk.customEvent(operation.get("event_key").asString(), event);
                 default -> throw new AssertionError("unknown operation in " + id);
             };
+        }
+
+        private static Order order(JsonNode input) {
+            Order.Builder builder = Order.builder();
+            apply(builder, input);
+            return builder.build();
+        }
+
+        private static Subscription subscription(JsonNode input) {
+            Subscription.Builder builder = Subscription.builder();
+            apply(builder, input);
+            return builder.build();
+        }
+
+        /** Maps a fixture's snake_case typed input onto the builder's camelCase setter of the matching type. */
+        private static void apply(Object builder, JsonNode input) {
+            for (Map.Entry<String, JsonNode> field : input.properties()) {
+                String name = camel(field.getKey());
+                Method setter = Arrays.stream(builder.getClass().getMethods())
+                        .filter(method -> method.getName().equals(name) && method.getParameterCount() == 1).findFirst()
+                        .orElseThrow(() -> new AssertionError("no builder setter for " + field.getKey()));
+                try {
+                    setter.invoke(builder, convert(setter.getParameterTypes()[0], field.getValue()));
+                } catch (ReflectiveOperationException failure) {
+                    throw new AssertionError(failure);
+                }
+            }
+        }
+
+        private static Object convert(Class<?> type, JsonNode value) {
+            if (type == String.class) {
+                return value.asString();
+            }
+            if (type == Number.class) {
+                return value.numberValue();
+            }
+            if (type == Integer.class) {
+                return value.asInt();
+            }
+            if (type == boolean.class) {
+                return value.asBoolean();
+            }
+            if (type == Instant.class) {
+                return OffsetDateTime.parse(value.asString()).toInstant();
+            }
+            if (type == List.class) {
+                List<Item> items = new ArrayList<>();
+                for (JsonNode line : value) {
+                    Item.Builder item = Item.builder();
+                    apply(item, line);
+                    items.add(item.build());
+                }
+                return items;
+            }
+            throw new AssertionError("unsupported input type " + type);
+        }
+
+        private static String camel(String snake) {
+            StringBuilder out = new StringBuilder();
+            boolean upper = false;
+            for (char character : snake.toCharArray()) {
+                if (character == '_') {
+                    upper = true;
+                } else {
+                    out.append(upper ? Character.toUpperCase(character) : character);
+                    upper = false;
+                }
+            }
+            return out.toString();
+        }
+
+        private static List<Issue> issues(JsonNode values) {
+            List<Issue> issues = new ArrayList<>();
+            for (JsonNode value : values) {
+                issues.add(new Issue(value.get("code").asString(), text(value, "property"), text(value, "expected"), text(value, "received"),
+                        text(value, "hint"), value.get("message").asString()));
+            }
+            return issues;
         }
 
         private static String text(JsonNode node, String field) {
@@ -326,12 +415,18 @@ class SharedConformanceTest {
                     assertEquals(ack.get("message").asString(), result.message(), id);
                     assertEquals(ack.get("event_key").asString(), result.eventKey(), id);
                     assertEquals(MAPPER.convertValue(ack.get("validated_properties"), List.class), result.validatedProperties(), id);
+                    assertEquals(Optional.ofNullable(text(ack, "event_id")), result.eventId(), id);
+                    assertEquals(ack.path("duplicate").asBoolean(false), result.duplicate(), id);
+                    assertEquals(ack.has("contract_version") ? java.util.OptionalInt.of(ack.get("contract_version").asInt())
+                            : java.util.OptionalInt.empty(), result.contractVersion(), id);
+                    assertEquals(ack.has("warnings") ? issues(ack.get("warnings")) : List.of(), result.warnings(), id);
                 }
             } else {
                 Class<?> type = switch (expected) {
                     case "validation_error" -> ValidationException.class;
                     case "authentication_error" -> AuthenticationException.class;
                     case "event_definition_not_found_error" -> EventDefinitionNotFoundException.class;
+                    case "contract_error" -> ContractException.class;
                     case "api_error" -> ApiException.class;
                     case "transport_error" -> TransportException.class;
                     case "response_decode_error" -> ResponseDecodeException.class;
@@ -358,6 +453,9 @@ class SharedConformanceTest {
                         assertEquals(Optional.of(expect.get("server_code").asString()), api.serverCode(), id);
                     }
                     assertRetained(api.rawBody(), expanded);
+                }
+                if (error instanceof ContractException contract) {
+                    assertEquals(issues(expect.get("contract_errors")), contract.errors(), id);
                 }
                 if (error instanceof ResponseDecodeException decode) {
                     assertRetained(decode.rawBody(), expanded);
@@ -419,20 +517,18 @@ class SharedConformanceTest {
                 assertEquals(List.of(request.get("authorization").asString()),
                         MAPPER.convertValue(entry.path("headers").path("authorization"), List.class), id);
                 ObjectNode actual = (ObjectNode) MAPPER.readTree(entry.get("body").asString());
-                for (String field : List.of("event_id", "occurred_at")) {
+                assertFalse(actual.has("event_id"), id + " sends event_id");
+                assertFalse(actual.has("is_common"), id + " sends is_common");
+                for (String field : List.of("occurred_at")) {
                     if (request.get("payload").has(field)) {
                         continue;
                     }
                     JsonNode value = actual.remove(field);
                     assertNotNull(value, id + " " + field);
                     String text = value.asString();
-                    if ("event_id".equals(field)) {
-                        assertTrue(EVENT_ID.matcher(text).matches(), id + " " + text);
-                    } else {
-                        assertTrue(OCCURRED_AT.matcher(text).matches(), id + " " + text);
-                        Instant time = Instant.parse(text);
-                        assertFalse(time.isBefore(started.minusSeconds(1)) || time.isAfter(finished.plusSeconds(1)), id + " " + text);
-                    }
+                    assertTrue(OCCURRED_AT.matcher(text).matches(), id + " " + text);
+                    Instant time = Instant.parse(text);
+                    assertFalse(time.isBefore(started.minusSeconds(1)) || time.isAfter(finished.plusSeconds(1)), id + " " + text);
                     String previous = generated.putIfAbsent(field, text);
                     if (previous != null) {
                         assertEquals(previous, text, id + " reuses " + field);

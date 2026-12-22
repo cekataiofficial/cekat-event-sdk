@@ -1,12 +1,15 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "validation-order-paid-blank-currency",
   "description": "order_paid requires a nonblank currency argument.",
   "kind": "validation",
   "operation": {
     "name": "order_paid",
-    "amount": 125.75,
-    "currency": " \t ",
+    "input": {
+      "order_id": "ord-paid",
+      "amount": 125.75,
+      "currency": " \t "
+    },
     "event": {
       "email": "buyer@example.com"
     }

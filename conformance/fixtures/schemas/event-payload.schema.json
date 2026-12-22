@@ -2,23 +2,57 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.cekat.ai/event-sdk/conformance/event-payload.schema.json",
   "type": "object",
-  "required": ["event_key", "is_common"],
+  "required": [
+    "event_key"
+  ],
   "anyOf": [
-    {"required": ["email"], "properties": {"email": {"minLength": 1}}},
-    {"required": ["phone_number"], "properties": {"phone_number": {"minLength": 1}}}
+    {
+      "required": [
+        "email"
+      ],
+      "properties": {
+        "email": {
+          "minLength": 1
+        }
+      }
+    },
+    {
+      "required": [
+        "phone_number"
+      ],
+      "properties": {
+        "phone_number": {
+          "minLength": 1
+        }
+      }
+    }
   ],
   "properties": {
-    "event_key": {"type": "string", "minLength": 1},
-    "event_id": {"type": "string", "minLength": 1},
-    "occurred_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"},
-    "contact_name": {"type": "string"},
-    "phone_number": {"type": "string"},
-    "email": {"type": "string"},
-    "visitor_id": {"type": "string"},
-    "is_common": {"type": "boolean"},
+    "event_key": {
+      "type": "string",
+      "minLength": 1
+    },
+    "occurred_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"
+    },
+    "contact_name": {
+      "type": "string"
+    },
+    "phone_number": {
+      "type": "string"
+    },
+    "email": {
+      "type": "string"
+    },
+    "visitor_id": {
+      "type": "string"
+    },
     "properties": {
       "type": "object",
-      "additionalProperties": {"$ref": "json-value.schema.json#/$defs/value"}
+      "additionalProperties": {
+        "$ref": "json-value.schema.json#/$defs/value"
+      }
     }
   },
   "additionalProperties": false

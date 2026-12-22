@@ -30,6 +30,7 @@ public sealed class ClientRetryTests
     [InlineData(HttpStatusCode.Unauthorized)]
     [InlineData(HttpStatusCode.NotFound)]
     [InlineData(HttpStatusCode.Conflict)]
+    [InlineData(HttpStatusCode.UnprocessableContent)]
     public async Task Other_statuses_are_not_retried(HttpStatusCode status)
     {
         var handler = new TestHttpMessageHandler().Respond(status, "{}").Respond(HttpStatusCode.OK);

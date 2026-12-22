@@ -14,7 +14,7 @@ public sealed class ValidationTests
         Assert.Equal(new Uri("https://t.cekat.ai"), options.BaseUrl);
         Assert.Equal(TimeSpan.FromSeconds(3), options.Timeout);
         Assert.Equal(2, options.RetryCount);
-        Assert.Equal("/api/events/ingest", CekatConstants.IngestPath);
+        Assert.Equal("/api/v2/events/ingest", CekatConstants.IngestPath);
         Assert.DoesNotContain("token", options.ToString(), StringComparison.Ordinal);
     }
 
@@ -29,9 +29,9 @@ public sealed class ValidationTests
     }
 
     [Theory]
-    [InlineData("http://localhost:43127", "http://localhost:43127/api/events/ingest")]
-    [InlineData("https://Example.TEST:8443/", "https://example.test:8443/api/events/ingest")]
-    [InlineData("http://[::1]:8080", "http://[::1]:8080/api/events/ingest")]
+    [InlineData("http://localhost:43127", "http://localhost:43127/api/v2/events/ingest")]
+    [InlineData("https://Example.TEST:8443/", "https://example.test:8443/api/v2/events/ingest")]
+    [InlineData("http://[::1]:8080", "http://[::1]:8080/api/v2/events/ingest")]
     public void Base_url_is_normalized_to_an_origin(string baseUrl, string endpoint)
     {
         using var client = new CekatClient(new CekatClientOptions { AccessToken = "t", BaseUrl = new Uri(baseUrl) });
@@ -215,24 +215,38 @@ public sealed class ValidationTests
     }
 
     [Fact]
-    public async Task Order_paid_amount_follows_property_rules()
+    public async Task Order_amount_follows_property_rules()
     {
         using var client = TestClients.Create(new TestHttpMessageHandler());
-        await Assert.ThrowsAsync<CekatValidationException>(() => client.OrderPaidAsync(9_007_199_254_740_992m, "IDR", new EventInput(Email: "a")));
+        var error = await Assert.ThrowsAsync<CekatValidationException>(() => client.Orders.PaidAsync(new Order { OrderId = "o", Amount = 9_007_199_254_740_992m, Currency = "IDR" }, new EventInput(Email: "a")));
+        Assert.Contains("properties.amount", error.Message, StringComparison.Ordinal);
     }
 
+    public static TheoryData<string, Func<CekatClient, Task>> TypedInputErrors() => new()
+    {
+        { "order_paid requires order_id", client => client.Orders.PaidAsync(new Order { OrderId = " ", Amount = 1, Currency = "IDR" }, new EventInput(Email: "a")) },
+        { "order_paid requires amount", client => client.Orders.PaidAsync(new Order { OrderId = "o", Currency = "IDR" }, new EventInput(Email: "a")) },
+        { "order_created requires currency", client => client.Orders.CreatedAsync(new Order { OrderId = "o", Amount = 1, Currency = " " }, new EventInput(Email: "a")) },
+        { "order_refunded requires refund_id", client => client.Orders.RefundedAsync(new Order { OrderId = "o", Amount = 1, Currency = "IDR" }, new EventInput(Email: "a")) },
+        { "subscription_started requires plan or plan_id", client => client.Subscriptions.StartedAsync(new Subscription { SubscriptionId = "s" }, new EventInput(Email: "a")) },
+        { "order is required", client => client.Orders.PaidAsync(null!, new EventInput(Email: "a")) },
+        { "event input is required", client => client.Orders.PaidAsync(new Order { OrderId = "o", Amount = 1, Currency = "IDR" }, null!) },
+        { "order.Items[0] must not be null", client => client.Orders.PaidAsync(new Order { OrderId = "o", Amount = 1, Currency = "IDR", Items = [null!] }, new EventInput(Email: "a")) },
+        {
+            "properties must not contain \"currency\"",
+            client => client.Orders.PaidAsync(new Order { OrderId = "o", Amount = 1, Currency = "IDR" }, new EventInput(Email: "a", Properties: new Dictionary<string, object?> { ["currency"] = "USD" }))
+        },
+        { "email or phone number", client => client.Orders.PaidAsync(new Order { OrderId = "o", Amount = 1, Currency = "IDR" }, new EventInput()) },
+    };
+
     [Theory]
-    [InlineData(null, null)]
-    [InlineData("", null)]
-    [InlineData("  ", null)]
-    [InlineData("IDR", "amount")]
-    [InlineData("IDR", "currency")]
-    public async Task Order_paid_rejects_blank_currency_and_conflicting_properties(string? currency, string? conflict)
+    [MemberData(nameof(TypedInputErrors))]
+    public async Task Typed_inputs_are_checked_before_any_request(string message, Func<CekatClient, Task> call)
     {
         var handler = new TestHttpMessageHandler();
         using var client = TestClients.Create(handler);
-        var properties = conflict is null ? null : new Dictionary<string, object?> { [conflict] = 1 };
-        await Assert.ThrowsAsync<CekatValidationException>(() => client.OrderPaidAsync(10m, currency!, new EventInput(Email: "a", Properties: properties)));
+        var error = await Assert.ThrowsAsync<CekatValidationException>(() => call(client));
+        Assert.Contains(message, error.Message, StringComparison.Ordinal);
         Assert.Empty(handler.Requests);
     }
 }

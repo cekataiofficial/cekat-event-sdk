@@ -150,9 +150,6 @@ func runFixture(t *testing.T, f fixture, baseURL, token string, control *control
 	if f.Operation.Event.VisitorID != nil {
 		event.VisitorID = *f.Operation.Event.VisitorID
 	}
-	if f.Operation.Event.EventID != nil {
-		event.EventID = *f.Operation.Event.EventID
-	}
 	if f.Operation.Event.OccurredAt != nil {
 		occurredAt, err := time.Parse(time.RFC3339Nano, *f.Operation.Event.OccurredAt)
 		if err != nil {
@@ -234,21 +231,39 @@ func cancelWhenJournaled(control *controlClient, cancel context.CancelFunc) func
 }
 
 func dispatch(client *cekat.Client, ctx context.Context, operation operation, event cekat.Event) (*cekat.Acknowledgement, error) {
+	var order cekat.Order
+	var subscription cekat.Subscription
+	if strings.HasPrefix(operation.Name, "order_") {
+		if err := json.Unmarshal(operation.Input, &order); err != nil {
+			return nil, fmt.Errorf("%s input: %w", operation.Name, err)
+		}
+	}
+	if strings.HasPrefix(operation.Name, "subscription_") {
+		if err := json.Unmarshal(operation.Input, &subscription); err != nil {
+			return nil, fmt.Errorf("%s input: %w", operation.Name, err)
+		}
+	}
 	switch operation.Name {
 	case "user_registration":
 		return client.UserRegistration(ctx, event)
 	case "user_login":
 		return client.UserLogin(ctx, event)
+	case "form_submitted":
+		return client.FormSubmitted(ctx, event)
 	case "order_created":
-		if operation.Amount == nil || operation.Currency == nil {
-			return nil, fmt.Errorf("order_created requires amount and currency")
-		}
-		return client.OrderCreated(ctx, *operation.Amount, *operation.Currency, event)
+		return client.Orders.Created(ctx, order, event)
 	case "order_paid":
-		if operation.Amount == nil || operation.Currency == nil {
-			return nil, fmt.Errorf("order_paid requires amount and currency")
-		}
-		return client.OrderPaid(ctx, *operation.Amount, *operation.Currency, event)
+		return client.Orders.Paid(ctx, order, event)
+	case "order_canceled":
+		return client.Orders.Canceled(ctx, order, event)
+	case "order_refunded":
+		return client.Orders.Refunded(ctx, order, event)
+	case "subscription_started":
+		return client.Subscriptions.Started(ctx, subscription, event)
+	case "subscription_changed":
+		return client.Subscriptions.Changed(ctx, subscription, event)
+	case "subscription_canceled":
+		return client.Subscriptions.Canceled(ctx, subscription, event)
 	case "custom_event":
 		if operation.EventKey == nil {
 			return nil, fmt.Errorf("custom_event requires event_key")
@@ -272,7 +287,8 @@ func assertResult(t *testing.T, f fixture, ack *cekat.Acknowledgement, err error
 			return
 		}
 		expected := f.Expect.Acknowledgement
-		if ack.Success != expected.Success || ack.Message != expected.Message || ack.EventKey != expected.EventKey || !reflect.DeepEqual(ack.ValidatedProperties, expected.ValidatedProperties) {
+		if ack.Success != expected.Success || ack.Message != expected.Message || ack.EventKey != expected.EventKey || !reflect.DeepEqual(ack.ValidatedProperties, expected.ValidatedProperties) ||
+			ack.EventID != expected.EventID || ack.Duplicate != expected.Duplicate || !reflect.DeepEqual(ack.ContractVersion, expected.ContractVersion) || !sameIssues(ack.Warnings, expected.Warnings) {
 			t.Fatalf("acknowledgement = %#v, want %#v", ack, expected)
 		}
 		return
@@ -285,7 +301,7 @@ func assertResult(t *testing.T, f fixture, ack *cekat.Acknowledgement, err error
 			t.Fatalf("caller cancellation = %T %v", err, err)
 		}
 		switch err.(type) {
-		case *cekat.ValidationError, *cekat.TransportError, *cekat.ResponseDecodeError, *cekat.APIError, *cekat.AuthenticationError, *cekat.EventDefinitionNotFoundError:
+		case *cekat.ValidationError, *cekat.TransportError, *cekat.ResponseDecodeError, *cekat.APIError, *cekat.AuthenticationError, *cekat.EventDefinitionNotFoundError, *cekat.ContractError:
 			t.Fatalf("caller cancellation wrapped by SDK error: %T", err)
 		}
 		return
@@ -334,6 +350,14 @@ func assertResult(t *testing.T, f fixture, ack *cekat.Acknowledgement, err error
 		if f.Expect.Result != "event_definition_not_found_error" {
 			t.Fatalf("error type = EventDefinitionNotFoundError, want %s", f.Expect.Result)
 		}
+	case *cekat.ContractError:
+		status, message, serverError, serverCode, attempts, body = value.StatusCode, value.Message, value.Message, value.Code, value.Attempts, value.Body
+		if f.Expect.Result != "contract_error" {
+			t.Fatalf("error type = ContractError, want %s", f.Expect.Result)
+		}
+		if !sameIssues(value.Errors, f.Expect.ContractErrors) {
+			t.Fatalf("contract errors = %#v, want %#v", value.Errors, f.Expect.ContractErrors)
+		}
 	default:
 		t.Fatalf("error type = %T, want %s", err, f.Expect.Result)
 	}
@@ -381,17 +405,25 @@ func assertJitterBounds(t *testing.T, f fixture, delays []time.Duration) {
 }
 func assertGeneratedField(t *testing.T, index int, field, value string, started, finished time.Time) {
 	t.Helper()
-	switch field {
-	case "event_id":
-		if !generatedEventIDPattern.MatchString(value) {
-			t.Fatalf("journal[%d] event_id = %q, want generated lowercase v4 UUID", index, value)
-		}
-	case "occurred_at":
+	if field == "occurred_at" {
 		occurredAt, err := time.Parse("2006-01-02T15:04:05.000Z", value)
 		if err != nil || occurredAt.Before(started.Add(-time.Second)) || occurredAt.After(finished.Add(time.Second)) {
 			t.Fatalf("journal[%d] occurred_at = %q (%v), want canonical UTC milliseconds within the case window", index, value, err)
 		}
 	}
+}
+
+// sameIssues compares issues field by field; nil and empty lists are equal.
+func sameIssues(got []cekat.Issue, want []issueRecord) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for index, issue := range got {
+		if issueRecord(issue) != want[index] {
+			return false
+		}
+	}
+	return true
 }
 
 func assertMinimumDelays(t *testing.T, f fixture, delays []time.Duration) {
@@ -445,8 +477,7 @@ func assertBody(t *testing.T, f fixture, body []byte) {
 }
 
 var (
-	generatedEventIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
-	userAgentPattern        = regexp.MustCompile(`^cekat-event-sdk-go/[0-9]+\.[0-9]+\.[0-9]+[^ ]*( .+)?$`)
+	userAgentPattern = regexp.MustCompile(`^cekat-event-sdk-go/[0-9]+\.[0-9]+\.[0-9]+[^ ]*( .+)?$`)
 )
 
 func assertJournal(t *testing.T, f fixture, requests []journalEntry, started, finished time.Time) {
@@ -478,7 +509,12 @@ func assertJournal(t *testing.T, f fixture, requests []journalEntry, started, fi
 		if err := json.Unmarshal([]byte(request.Body), &actual); err != nil {
 			t.Fatalf("journal[%d] JSON: %v", index, err)
 		}
-		for _, field := range []string{"event_id", "occurred_at"} {
+		for _, removed := range []string{"event_id", "is_common"} {
+			if _, sent := actual[removed]; sent {
+				t.Fatalf("journal[%d] sends %s, which v2 payloads must not contain", index, removed)
+			}
+		}
+		for _, field := range []string{"occurred_at"} {
 			if _, declared := expected[field]; declared {
 				continue
 			}

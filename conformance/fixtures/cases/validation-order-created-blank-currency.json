@@ -1,12 +1,15 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "validation-order-created-blank-currency",
   "description": "order_created requires a nonblank currency argument.",
   "kind": "validation",
   "operation": {
     "name": "order_created",
-    "amount": 125.75,
-    "currency": " \t ",
+    "input": {
+      "order_id": "ord-created",
+      "amount": 125.75,
+      "currency": " \t "
+    },
     "event": {
       "email": "buyer@example.com"
     }

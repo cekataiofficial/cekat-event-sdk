@@ -22,11 +22,14 @@ public sealed partial class ConformanceTests
         "CEKAT_CONFORMANCE_FIXTURES",
     ];
 
+    private static readonly JsonSerializerOptions TypedInputOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+
     private static readonly Dictionary<string, Type> ErrorTypes = new()
     {
         ["validation_error"] = typeof(CekatValidationException),
         ["authentication_error"] = typeof(CekatAuthenticationException),
         ["event_definition_not_found_error"] = typeof(CekatEventDefinitionNotFoundException),
+        ["contract_error"] = typeof(CekatContractException),
         ["api_error"] = typeof(CekatApiException),
         ["transport_error"] = typeof(CekatTransportException),
         ["response_decode_error"] = typeof(CekatResponseDecodeException),
@@ -44,7 +47,7 @@ public sealed partial class ConformanceTests
             value => value["responses"]![0]!["headers"] = 1,
             value => value["expect"]!["status"] = "400",
             value => value["expect"]!["request"]!["extra"] = true,
-            value => value["operation"]!.AsObject().Remove("currency"),
+            value => value["operation"]!.AsObject().Remove("input"),
             value => value["expect"]!["jitter_bounds_ms"] = new JsonArray(new JsonArray(0, 101), new JsonArray(0, 200)),
         ];
         foreach (var mutate in mutations)
@@ -100,9 +103,6 @@ public sealed partial class ConformanceTests
 
         Assert.Equal(discovered.Order(StringComparer.Ordinal), passed.Order(StringComparer.Ordinal));
     }
-
-    [GeneratedRegex("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")]
-    private static partial Regex EventIdPattern();
 
     [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")]
     private static partial Regex OccurredAtPattern();
@@ -291,18 +291,44 @@ public sealed partial class ConformanceTests
                 ContactName: Text(source, "contact_name"),
                 Properties: properties,
                 VisitorId: Text(source, "visitor_id"),
-                EventId: Text(source, "event_id"),
                 OccurredAt: Text(source, "occurred_at") is { } occurredAt ? DateTimeOffset.Parse(occurredAt, CultureInfo.InvariantCulture) : null);
             return operation.GetProperty("name").GetString() switch
             {
                 "user_registration" => client.UserRegistrationAsync(input, cancellationToken),
                 "user_login" => client.UserLoginAsync(input, cancellationToken),
-                "order_created" => client.OrderCreatedAsync(operation.GetProperty("amount").GetDecimal(), operation.GetProperty("currency").GetString()!, input, cancellationToken),
-                "order_paid" => client.OrderPaidAsync(operation.GetProperty("amount").GetDecimal(), operation.GetProperty("currency").GetString()!, input, cancellationToken),
+                "form_submitted" => client.FormSubmittedAsync(input, cancellationToken),
+                "order_created" => client.Orders.CreatedAsync(Typed<Order>(operation, "order_id"), input, cancellationToken),
+                "order_paid" => client.Orders.PaidAsync(Typed<Order>(operation, "order_id"), input, cancellationToken),
+                "order_canceled" => client.Orders.CanceledAsync(Typed<Order>(operation, "order_id"), input, cancellationToken),
+                "order_refunded" => client.Orders.RefundedAsync(Typed<Order>(operation, "order_id"), input, cancellationToken),
+                "subscription_started" => client.Subscriptions.StartedAsync(Typed<Subscription>(operation, "subscription_id"), input, cancellationToken),
+                "subscription_changed" => client.Subscriptions.ChangedAsync(Typed<Subscription>(operation, "subscription_id"), input, cancellationToken),
+                "subscription_canceled" => client.Subscriptions.CanceledAsync(Typed<Subscription>(operation, "subscription_id"), input, cancellationToken),
                 "custom_event" => client.CustomEventAsync(operation.GetProperty("event_key").GetString()!, input, cancellationToken),
                 var name => throw new InvalidOperationException($"{_id}: unknown operation {name}"),
             };
         }
+
+        /// <summary>Reads the fixture's snake_case typed input; a fixture that omits the required ID tests the SDK's own check, so it is passed blank.</summary>
+        private static T Typed<T>(JsonElement operation, string requiredId)
+        {
+            var input = JsonNode.Parse(operation.GetProperty("input").GetRawText())!.AsObject();
+            if (!input.ContainsKey(requiredId))
+            {
+                input[requiredId] = string.Empty;
+            }
+
+            return input.Deserialize<T>(TypedInputOptions)!;
+        }
+
+        private static Issue[] Issues(JsonElement values) =>
+            values.EnumerateArray().Select(value => new Issue(
+                value.GetProperty("code").GetString()!,
+                value.GetProperty("message").GetString()!,
+                Text(value, "property"),
+                Text(value, "expected"),
+                Text(value, "received"),
+                Text(value, "hint"))).ToArray();
 
         private static string? Text(JsonElement element, string name) =>
             element.TryGetProperty(name, out var value) ? value.GetString() : null;
@@ -326,6 +352,10 @@ public sealed partial class ConformanceTests
                     Assert.Equal(expected.GetProperty("message").GetString(), acknowledgement.Message);
                     Assert.Equal(expected.GetProperty("event_key").GetString(), acknowledgement.EventKey);
                     Assert.Equal(expected.GetProperty("validated_properties").EnumerateArray().Select(item => item.GetString()!), acknowledgement.ValidatedProperties);
+                    Assert.Equal(Text(expected, "event_id"), acknowledgement.EventId);
+                    Assert.Equal(expected.TryGetProperty("duplicate", out var duplicate) && duplicate.GetBoolean(), acknowledgement.Duplicate);
+                    Assert.Equal(expected.TryGetProperty("contract_version", out var version) ? version.GetInt32() : null, acknowledgement.ContractVersion);
+                    Assert.Equal(expected.TryGetProperty("warnings", out var warnings) ? Issues(warnings) : [], acknowledgement.Warnings);
                 }
 
                 return;
@@ -357,6 +387,11 @@ public sealed partial class ConformanceTests
                 {
                     Assert.True(message.GetString() == error.Message, $"{_id}: message {error.Message}");
                 }
+            }
+
+            if (error is CekatContractException contract)
+            {
+                Assert.Equal(Issues(_expect.GetProperty("contract_errors")), contract.Errors);
             }
 
             if (_expect.TryGetProperty("server_code", out var code))
@@ -427,7 +462,9 @@ public sealed partial class ConformanceTests
                 Assert.Equal([expected.GetProperty("authorization").GetString()!], entry.GetProperty("headers").GetProperty("authorization").EnumerateArray().Select(item => item.GetString()!));
                 var actual = JsonNode.Parse(entry.GetProperty("body").GetString()!)!.AsObject();
                 var payload = expected.GetProperty("payload");
-                foreach (var field in new[] { "event_id", "occurred_at" })
+                Assert.False(actual.ContainsKey("event_id"), $"{_id}: sends event_id");
+                Assert.False(actual.ContainsKey("is_common"), $"{_id}: sends is_common");
+                foreach (var field in new[] { "occurred_at" })
                 {
                     if (payload.TryGetProperty(field, out _))
                     {
@@ -437,16 +474,9 @@ public sealed partial class ConformanceTests
                     var value = actual[field]?.GetValue<string>();
                     actual.Remove(field);
                     Assert.True(value is not null, $"{_id}: {field} missing");
-                    if (field == "event_id")
-                    {
-                        Assert.Matches(EventIdPattern(), value);
-                    }
-                    else
-                    {
-                        Assert.Matches(OccurredAtPattern(), value);
-                        var moment = DateTimeOffset.Parse(value, CultureInfo.InvariantCulture);
-                        Assert.InRange(moment, started.AddSeconds(-1), finished.AddSeconds(1));
-                    }
+                    Assert.Matches(OccurredAtPattern(), value);
+                    var moment = DateTimeOffset.Parse(value, CultureInfo.InvariantCulture);
+                    Assert.InRange(moment, started.AddSeconds(-1), finished.AddSeconds(1));
 
                     Assert.True(generated.TryAdd(field, value) || generated[field] == value, $"{_id}: {field} not reused");
                 }

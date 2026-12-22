@@ -3,8 +3,6 @@ package cekat
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -107,29 +105,7 @@ func propertyPath(parent, key string) string {
 	return parent + "." + key
 }
 
-// withOrderPaidProperties returns a copy of event whose properties include the
-// required order_paid arguments. The caller's properties map is not mutated.
-func withOrderPaidProperties(amount float64, currency string, event Event) (Event, error) {
-	if math.IsNaN(amount) || math.IsInf(amount, 0) {
-		return Event{}, &ValidationError{Message: "amount must be a finite number"}
-	}
-	if strings.TrimSpace(currency) == "" {
-		return Event{}, &ValidationError{Message: "currency must not be blank"}
-	}
-	properties := make(map[string]any, len(event.Properties)+2)
-	for key, value := range event.Properties {
-		if key == "amount" || key == "currency" {
-			return Event{}, &ValidationError{Message: "properties must not contain " + strconv.Quote(key) + "; pass it as the OrderPaid argument"}
-		}
-		properties[key] = value
-	}
-	properties["amount"] = amount
-	properties["currency"] = currency
-	event.Properties = properties
-	return event, nil
-}
-
-func buildPayload(ctx context.Context, eventKey string, isCommon bool, event Event) (wirePayload, error) {
+func buildPayload(ctx context.Context, eventKey string, event Event) (wirePayload, error) {
 	if err := validateEvent(eventKey, event); err != nil {
 		return wirePayload{}, err
 	}
@@ -142,10 +118,6 @@ func buildPayload(ctx context.Context, eventKey string, isCommon bool, event Eve
 	if visitorID == "" {
 		visitorID, _ = VisitorIDFromContext(ctx)
 	}
-	eventID := strings.TrimSpace(event.EventID)
-	if eventID == "" {
-		eventID = newEventID()
-	}
 	occurredAt := event.OccurredAt
 	if occurredAt.IsZero() {
 		occurredAt = time.Now()
@@ -153,34 +125,11 @@ func buildPayload(ctx context.Context, eventKey string, isCommon bool, event Eve
 
 	return wirePayload{
 		EventKey:    eventKey,
-		EventID:     eventID,
 		OccurredAt:  occurredAt.UTC().Format(occurredAtLayout),
 		ContactName: event.ContactName,
 		PhoneNumber: event.PhoneNumber,
 		Email:       event.Email,
 		VisitorID:   visitorID,
-		IsCommon:    isCommon,
 		Properties:  properties,
 	}, nil
-}
-
-// newEventID returns a lowercase random (version 4) UUID.
-func newEventID() string {
-	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		panic("cekat: crypto/rand failed: " + err.Error())
-	}
-	id[6] = (id[6] & 0x0f) | 0x40
-	id[8] = (id[8] & 0x3f) | 0x80
-	var text [36]byte
-	hex.Encode(text[0:8], id[0:4])
-	text[8] = '-'
-	hex.Encode(text[9:13], id[4:6])
-	text[13] = '-'
-	hex.Encode(text[14:18], id[6:8])
-	text[18] = '-'
-	hex.Encode(text[19:23], id[8:10])
-	text[23] = '-'
-	hex.Encode(text[24:], id[10:])
-	return string(text[:])
 }

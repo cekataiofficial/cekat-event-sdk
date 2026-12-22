@@ -2,11 +2,12 @@ import { readBoundedBody, type BoundedBody } from './body.js';
 import {
   ApiError,
   AuthenticationError,
+  ContractError,
   EventDefinitionNotFoundError,
   ResponseDecodeError,
   TransportError,
 } from './errors.js';
-import type { Acknowledgement, CallOptions, FetchLike, WirePayload } from './types.js';
+import type { Acknowledgement, CallOptions, FetchLike, Issue, WirePayload } from './types.js';
 import { connectionReuseInit, runtimeProductToken } from './runtime.js';
 import { SDK_VERSION } from './version.js';
 
@@ -179,20 +180,20 @@ async function classifyResponse(
   try {
     body = await readBoundedBody(response, signal);
   } catch (error) {
-    // A received status is a known outcome even when its body cannot be read. A 200
+    // A received status is a known outcome even when its body cannot be read. A 2xx
     // means the event was accepted, so it must not be retried as a transport failure.
-    if (response.status === 200) throw new ResponseDecodeError('response body could not be read', '', attempts, error);
+    if (isSuccess(response.status)) throw new ResponseDecodeError('response body could not be read', '', attempts, error, response.status);
     body = { rawBody: '', bodyTruncated: false, observedBodyBytes: 0 };
   }
   observeBody?.(body);
   const { rawBody, bodyTruncated } = body;
-  if (response.status === 200) {
-    if (bodyTruncated) throw new ResponseDecodeError('response body exceeds 65536 bytes', rawBody, attempts);
+  if (isSuccess(response.status)) {
+    if (bodyTruncated) throw new ResponseDecodeError('response body exceeds 65536 bytes', rawBody, attempts, undefined, response.status);
     try {
       return parseAcknowledgement(rawBody);
     } catch (error) {
       if (error instanceof ResponseDecodeError) throw error;
-      throw new ResponseDecodeError('response body is not a valid success envelope', rawBody, attempts, error);
+      throw new ResponseDecodeError('response body is not a valid success envelope', rawBody, attempts, error, response.status);
     }
   }
 
@@ -201,6 +202,7 @@ async function classifyResponse(
   const options = { rawBody, attempts, ...(parsed?.code === undefined ? {} : { code: parsed.code }) };
   if (response.status === 401) throw new AuthenticationError(message, options);
   if (response.status === 404) throw new EventDefinitionNotFoundError(message, options);
+  if (response.status === 422) throw new ContractError(message, parseIssues(rawBody, 'errors'), options);
   throw new ApiError(message, response.status, options);
 }
 
@@ -226,8 +228,39 @@ function parseAcknowledgement(rawBody: string): Acknowledgement {
     message: data.message,
     eventKey: data.event_key,
     validatedProperties: data.validated_properties,
+    ...(typeof data.event_id === 'string' && data.event_id !== '' ? { eventId: data.event_id } : {}),
+    duplicate: data.duplicate === true,
+    ...(Number.isSafeInteger(data.contract_version) ? { contractVersion: data.contract_version as number } : {}),
+    warnings: Array.isArray(data.warnings) ? issuesFrom(data.warnings) : [],
     rawBody,
   };
+}
+
+function isSuccess(status: number): boolean {
+  return status >= 200 && status < 300;
+}
+
+/** Reads a list of issues from a JSON body; an unreadable list yields no issues. */
+function parseIssues(rawBody: string, key: string): Issue[] {
+  try {
+    const value: unknown = JSON.parse(rawBody);
+    return isRecord(value) && Array.isArray(value[key]) ? issuesFrom(value[key]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function issuesFrom(values: unknown[]): Issue[] {
+  const issues: Issue[] = [];
+  for (const value of values) {
+    if (!isRecord(value) || typeof value.code !== 'string' || typeof value.message !== 'string') continue;
+    const issue: Issue = { code: value.code, message: value.message };
+    for (const field of ['property', 'expected', 'received', 'hint'] as const) {
+      if (typeof value[field] === 'string') issue[field] = value[field];
+    }
+    issues.push(issue);
+  }
+  return issues;
 }
 
 function parseApiError(rawBody: string): { message: string; code?: string } | undefined {
@@ -262,6 +295,7 @@ function redactTransportCause(cause: unknown, token: string, seen = new WeakSet<
 
 function isKnownOutcomeError(error: unknown): boolean {
   return error instanceof ApiError ||
+    error instanceof ContractError ||
     error instanceof AuthenticationError ||
     error instanceof EventDefinitionNotFoundError ||
     error instanceof ResponseDecodeError;

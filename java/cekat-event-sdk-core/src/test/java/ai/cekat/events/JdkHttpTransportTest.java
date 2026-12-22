@@ -52,7 +52,7 @@ class JdkHttpTransportTest {
         }
 
         URI uri() {
-            return URI.create("http://127.0.0.1:" + socket.getLocalPort() + "/api/events/ingest");
+            return URI.create("http://127.0.0.1:" + socket.getLocalPort() + "/api/v2/events/ingest");
         }
 
         private static String readRequest(InputStream in) throws IOException {
@@ -95,7 +95,7 @@ class JdkHttpTransportTest {
             assertEquals("hello", new String(response.body(), StandardCharsets.UTF_8));
             assertFalse(response.bodyTruncated());
             assertNull(response.bodyReadFailure());
-            assertTrue(server.request.get().startsWith("POST /api/events/ingest HTTP/1.1"), server.request.get());
+            assertTrue(server.request.get().startsWith("POST /api/v2/events/ingest HTTP/1.1"), server.request.get());
             assertTrue(server.request.get().endsWith("{\"a\":1}"));
             assertTrue(server.request.get().toLowerCase(Locale.ROOT).contains("user-agent: cekat-test"));
         }
@@ -138,7 +138,7 @@ class JdkHttpTransportTest {
             assertThrows(TransportFailureException.class, () -> send(server, Duration.ofMillis(200)));
         }
         assertThrows(TransportFailureException.class, () -> new JdkHttpTransport().execute(new TransportRequest(
-                URI.create("http://127.0.0.1:1/api/events/ingest"), Map.of(), new byte[0], Duration.ofMillis(500))));
+                URI.create("http://127.0.0.1:1/api/v2/events/ingest"), Map.of(), new byte[0], Duration.ofMillis(500))));
     }
 
     @Test

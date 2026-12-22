@@ -15,8 +15,8 @@ Related pages: [SDK contract](sdk-contract.md), [visitor propagation](visitor-pr
 | --- | --- |
 | Connection failure or per-attempt timeout (no response) | Yes |
 | HTTP 429, 500, 502, 503, or 504 | Yes, decided by the status alone, even if the body cannot be read |
-| Any other status, including 400, 401, and 404 | No |
-| HTTP 200, valid or not, including a body that cannot be read | No: the event was received |
+| Any other status, including 400, 401, 404 and 422 | No |
+| HTTP 2xx, valid or not, including a body that cannot be read | No: the event was received |
 | Caller cancellation | No |
 
 ## Delay between attempts
@@ -35,20 +35,21 @@ A retryable response with a valid `Retry-After` header (delta-seconds or an HTTP
 
 ## Duplicates
 
-A call's `event_id` and `occurred_at` are fixed before the first attempt and sent unchanged in every retry. When an attempt failed without a response, Cekat may already have received the event, so a retry can deliver it again. Reusing the `event_id` lets the server recognize the duplicate, but the SDKs do not guarantee server-side deduplication. Supply your own stable `event_id` (for example `order-paid-<order id>`) when your application might send the same business event more than once, and choose the retry count according to how much duplication you can tolerate.
+A call's payload and `occurred_at` are fixed before the first attempt and sent unchanged in every retry. When an attempt failed without a response, Cekat may already have received the event, so a retry can deliver it again. For order and subscription events (SDK 1.0) this is harmless: Cekat derives their event ID from the order, refund or subscription ID, stores the event once, and acknowledges the repeat with `duplicate: true`. Other events get a new ID per accepted request, so choose the retry count according to how much duplication you can tolerate. SDK 0.x sent a client `event_id`; Cekat never deduplicated on it.
 
 ## Response classification
 
 | Response | Result |
 | --- | --- |
-| HTTP 200 with a valid success envelope | Acknowledgement |
-| HTTP 200 that is not a valid envelope, exceeds 65,536 bytes, or whose body could not be read | `ResponseDecodeError` |
+| HTTP 2xx with a valid success envelope | Acknowledgement |
+| HTTP 2xx that is not a valid envelope, exceeds 65,536 bytes, or whose body could not be read | `ResponseDecodeError` |
 | HTTP 401 | `AuthenticationError` |
 | HTTP 404 | `EventDefinitionNotFoundError` |
-| Any other non-200 status, after retries where eligible | `ApiError` |
+| HTTP 422 | `ContractError`, with the server's `errors` list |
+| Any other non-2xx status, after retries where eligible | `ApiError` |
 | No response after all attempts | `TransportError` |
 
-A valid success envelope has `success: true` and a `data` object with `success: true`, a non-empty `message`, a non-empty `event_key`, and a `validated_properties` array of strings; other fields are ignored. For a non-200 response, the error message is the server's `error` text from a `{"success":false,"error":"...","code":"..."}` envelope, otherwise the HTTP reason phrase, otherwise the standard status text (for example `Too Many Requests`), otherwise `HTTP <status>`. The optional `code` is exposed separately.
+A valid success envelope has `success: true` and a `data` object with `success: true`, a non-empty `message`, a non-empty `event_key`, and a `validated_properties` array of strings; `event_id`, `duplicate`, `contract_version` and `warnings` are exposed when present, and other fields are ignored. For a non-2xx response, the error message is the server's `error` text from a `{"success":false,"error":"...","code":"..."}` envelope, otherwise the HTTP reason phrase, otherwise the standard status text (for example `Too Many Requests`), otherwise `HTTP <status>`. The optional `code` is exposed separately.
 
 HTTP errors expose the status code, the server code, the attempt count, and the raw response body. At most 65,536 response bytes are retained; the SDK reads one more byte only to detect that the body was longer.
 
@@ -89,4 +90,4 @@ PHP and Ruby calls cannot be cancelled by the caller; the conformance fixtures d
 
 ## Runtime limitation: Bun before 1.4
 
-On Bun releases before 1.4.0, a connection that closes after Cekat's response headers but before the complete body makes the whole request fail, so the SDK cannot see that a 200 arrived. It reports the attempt as a failure without a response and retries it with the same `event_id`. The conformance guide records this under [runtime limitations](../conformance/README.md#runtime-limitations); Node.js and Bun 1.4.0 or newer classify the response exactly.
+On Bun releases before 1.4.0, a connection that closes after Cekat's response headers but before the complete body makes the whole request fail, so the SDK cannot see that a 200 arrived. It reports the attempt as a failure without a response and retries it with the same payload. The conformance guide records this under [runtime limitations](../conformance/README.md#runtime-limitations); Node.js and Bun 1.4.0 or newer classify the response exactly.

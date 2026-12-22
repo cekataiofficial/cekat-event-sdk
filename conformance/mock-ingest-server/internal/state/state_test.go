@@ -86,7 +86,7 @@ func TestStateCapturesAndReturnsDefensiveCopies(t *testing.T) {
 	}
 
 	requestHeaders := map[string][]string{"X-Request": {"one", "two"}}
-	s.Record(RequestRecord{Method: "POST", Path: "/api/events/ingest", Headers: requestHeaders, Body: "original"})
+	s.Record(RequestRecord{Method: "POST", Path: "/api/v2/events/ingest", Headers: requestHeaders, Body: "original"})
 	requestHeaders["X-Request"][0] = "mutated"
 	requestHeaders["x-extra"] = []string{"mutated"}
 

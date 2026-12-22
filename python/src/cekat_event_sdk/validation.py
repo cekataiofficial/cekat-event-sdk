@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
@@ -18,7 +16,6 @@ from .models import Event
 
 MAX_SAFE_INTEGER = 9_007_199_254_740_991
 _MAX_DEPTH = 256
-_RESERVED_ORDER_PAID = ("amount", "currency")
 
 
 def validate_access_token(access_token: object) -> str:
@@ -66,46 +63,19 @@ def validate_retry_count(retry_count: object) -> int:
     return retry_count
 
 
-def with_order_paid_properties(amount: object, currency: object, event: Event) -> Event:
-    """Return a copy of ``event`` whose properties include the order_paid arguments."""
-    if (
-        isinstance(amount, bool)
-        or not isinstance(amount, (int, float, Decimal))
-        or (not isinstance(amount, int) and not math.isfinite(amount))
-    ):
-        raise ValidationError("amount must be a finite number")
-    if not isinstance(currency, str) or not currency.strip():
-        raise ValidationError("currency must be a non-empty string")
-    if not isinstance(event, Event):
-        raise ValidationError("event must be a cekat_event_sdk.Event")
-    if event.properties is not None and not isinstance(event.properties, Mapping):
-        raise ValidationError("properties must be a dict with string keys")
-    properties = dict(event.properties or {})
-    for reserved in _RESERVED_ORDER_PAID:
-        if reserved in properties:
-            raise ValidationError(
-                f'properties must not contain "{reserved}"; pass it as the order_paid argument'
-            )
-    properties["amount"] = amount
-    properties["currency"] = currency
-    return replace(event, properties=properties)
-
-
 def build_body(
     event_key: object,
-    is_common: bool,
     event: object,
     ambient_visitor_id: str | None,
     *,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
-    new_event_id: Callable[[], str] = lambda: str(uuid.uuid4()),
 ) -> bytes:
     """Validate the event and return the UTF-8 JSON request body."""
     if not isinstance(event_key, str) or not event_key.strip():
         raise ValidationError("event_key must be a non-empty string")
     if not isinstance(event, Event):
         raise ValidationError("event must be a cekat_event_sdk.Event")
-    for field in ("email", "phone_number", "contact_name", "visitor_id", "event_id"):
+    for field in ("email", "phone_number", "contact_name", "visitor_id"):
         value = getattr(event, field)
         if value is not None and not isinstance(value, str):
             raise ValidationError(f"{field} must be a string")
@@ -114,9 +84,7 @@ def build_body(
 
     payload: dict[str, Any] = {
         "event_key": event_key,
-        "event_id": normalize_visitor_id(event.event_id) or new_event_id(),
         "occurred_at": _occurred_at(event.occurred_at, now),
-        "is_common": is_common,
     }
     for name in ("email", "phone_number", "contact_name"):
         value = getattr(event, name)

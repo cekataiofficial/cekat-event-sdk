@@ -7,7 +7,7 @@ public static class CekatConstants
     public const string DefaultBaseUrl = "https://t.cekat.ai";
 
     /// <summary>The ingest endpoint path appended to the configured origin.</summary>
-    public const string IngestPath = "/api/events/ingest";
+    public const string IngestPath = "/api/v2/events/ingest";
 
     /// <summary>The cookie set by the Cekat browser SDK.</summary>
     public const string VisitorCookie = "_cekat_visitor_id";
@@ -19,5 +19,5 @@ public static class CekatConstants
     public const int MaximumResponseBodyBytes = 65_536;
 
     /// <summary>The SDK version sent in the User-Agent header.</summary>
-    public const string Version = "0.4.0";
+    public const string Version = "1.0.0";
 }

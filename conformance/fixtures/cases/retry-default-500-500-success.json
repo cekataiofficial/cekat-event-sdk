@@ -1,17 +1,17 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "retry-default-500-500-success",
   "description": "Two retryable 500 responses are followed by success using the default two retries.",
   "kind": "retry",
   "operation": {
     "name": "order_paid",
-    "amount": 125.75,
-    "currency": "IDR",
+    "input": {
+      "order_id": "ord-paid",
+      "amount": 125.75,
+      "currency": "IDR"
+    },
     "event": {
-      "email": "buyer@example.com",
-      "properties": {
-        "order_id": "ord-paid"
-      }
+      "email": "buyer@example.com"
     }
   },
   "responses": [
@@ -51,11 +51,10 @@
       ]
     ],
     "request": {
-      "path": "/api/events/ingest",
+      "path": "/api/v2/events/ingest",
       "authorization": "Bearer conformance-token",
       "payload": {
         "event_key": "order_paid",
-        "is_common": true,
         "email": "buyer@example.com",
         "properties": {
           "order_id": "ord-paid",

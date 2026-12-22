@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "request-common-user-registration",
   "description": "The user registration wrapper sends its fixed common event key and all supported JSON property values.",
   "kind": "request",
@@ -30,11 +30,10 @@
     "result": "acknowledgement",
     "attempts": 1,
     "request": {
-      "path": "/api/events/ingest",
+      "path": "/api/v2/events/ingest",
       "authorization": "Bearer conformance-token",
       "payload": {
         "event_key": "user_registration",
-        "is_common": true,
         "email": "ada@example.com",
         "contact_name": "Ada Lovelace",
         "properties": {

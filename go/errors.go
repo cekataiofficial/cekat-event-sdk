@@ -37,7 +37,23 @@ func (e *EventDefinitionNotFoundError) Error() string {
 	return formatStatusError(e.StatusCode, e.Message)
 }
 
-// APIError reports a non-success HTTP response other than 401 or 404.
+// ContractError reports an HTTP 422 response: an order or subscription
+// event, or occurred_at, does not meet Cekat's event contract. Errors lists
+// every invalid property. It is not retried.
+type ContractError struct {
+	StatusCode int
+	Message    string
+	Code       string
+	Errors     []Issue
+	Body       []byte
+	Attempts   int
+}
+
+func (e *ContractError) Error() string {
+	return formatStatusError(e.StatusCode, e.Message)
+}
+
+// APIError reports a non-success HTTP response other than 401, 404 or 422.
 type APIError struct {
 	StatusCode int
 	Message    string

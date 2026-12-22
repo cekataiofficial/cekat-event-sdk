@@ -18,7 +18,7 @@ const (
 	resetPath     = "/__control/reset"
 	responsesPath = "/__control/responses"
 	requestsPath  = "/__control/requests"
-	ingestPath    = "/api/events/ingest"
+	ingestPath    = "/api/v2/events/ingest"
 
 	defaultSuccessBody = `{"success":true,"data":{"success":true,"message":"accepted","event_key":"conformance_default","validated_properties":[]}}`
 )

@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "validation-blank-event-key",
   "description": "A blank custom event key fails locally before any request.",
   "kind": "validation",

@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Cekat\EventSdk\Exception;
 
 /**
- * Cekat returned a non-200 response. The delivery outcome is known: the server responded.
- * AuthenticationException (401) and EventDefinitionNotFoundException (404) extend this class.
+ * Cekat returned a non-2xx response. The delivery outcome is known: the server responded.
+ * AuthenticationException (401), EventDefinitionNotFoundException (404) and ContractException (422) extend this class.
  */
 class ApiException extends CekatException
 {

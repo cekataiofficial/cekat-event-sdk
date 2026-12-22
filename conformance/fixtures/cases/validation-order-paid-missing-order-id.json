@@ -1,0 +1,20 @@
+{
+  "schema_version": 2,
+  "id": "validation-order-paid-missing-order-id",
+  "description": "order_paid requires an order ID before any request.",
+  "kind": "validation",
+  "operation": {
+    "name": "order_paid",
+    "input": {
+      "amount": 10,
+      "currency": "IDR"
+    },
+    "event": {
+      "email": "buyer@example.com"
+    }
+  },
+  "expect": {
+    "result": "validation_error",
+    "attempts": 0
+  }
+}

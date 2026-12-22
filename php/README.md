@@ -20,29 +20,70 @@ $cekat = new Client(getenv('CEKAT_ACCESS_TOKEN'));
 
 $cekat->userRegistration(new EventInput(email: 'person@example.com', contactName: 'Person'));
 $cekat->userLogin(new EventInput(phoneNumber: '+628123456789'));
-$cekat->orderCreated(125000, 'IDR', new EventInput(email: 'person@example.com', properties: ['order_id' => 'o-1']));
 $cekat->formSubmitted(new EventInput(email: 'person@example.com', properties: ['form_id' => 'contact']));
-$cekat->orderPaid(125000, 'IDR', new EventInput(email: 'person@example.com', properties: ['order_id' => 'o-1']));
 $ack = $cekat->customEvent('wishlist_updated', new EventInput(email: 'person@example.com'));
 ```
 
-`formSubmitted($event)` sends the common `form_submitted` event (`is_common: true`). `orderCreated($amount, $currency, $event)` and `orderPaid($amount, $currency, $event)` require a finite `amount` and a nonblank `currency`, sent as the `amount` and `currency` properties; do not also put those keys in `properties`. They differ only in their event key.
+`customEvent($eventKey, $event)` sends an event of a definition you created in Cekat. Events are sent to `/api/v2/events/ingest`.
 
 An `Acknowledgement` means Cekat accepted the event for **asynchronous processing**. It does not confirm durable storage, identity resolution, delivery completion, or analytics availability.
 
 At least one of `email` or `phoneNumber` must be nonblank. Identity and contact strings are sent unchanged. `properties` is `null` (omitted), a string-keyed array, or a `stdClass`, and always becomes a JSON object. Values may be `null`, booleans, UTF-8 strings, finite numbers, lists, string-keyed arrays, `stdClass`, or `JsonSerializable` objects that produce those types. Integers must be within ±9,007,199,254,740,991. Other objects (such as `DateTimeImmutable`), resources, cycles, and arrays with integer keys that are not lists (for example the result of `array_filter()`; use `array_values()`) throw `ValidationException` before any request is sent.
 
-## Event IDs and timestamps
+### Orders and subscriptions
 
-Every event carries an `event_id` and an `occurred_at` timestamp. When `eventId` is blank the SDK generates a random UUID, and when `occurredAt` (any `DateTimeInterface`) is omitted it uses the time of the call. Both are fixed before the first attempt and reused by every retry, so Cekat can recognize retried deliveries. Supply your own `eventId` when the same business event may be sent more than once:
+Order and subscription events have a typed contract that Cekat checks. Send one event per real-world fact:
+
+| Situation | Call |
+| --- | --- |
+| Order placed, paid later (transfer, VA, COD) | `$cekat->orders->created`, then `$cekat->orders->paid` |
+| Order paid at checkout | `$cekat->orders->paid` |
+| Unpaid order expires or is cancelled | `$cekat->orders->canceled` |
+| Full or partial refund | `$cekat->orders->refunded` (one per refund, with its own `refundId`) |
+| Subscription paid at signup | `orders->paid` with `purchaseType: PurchaseType::SUBSCRIPTION_NEW`, `subscriptionId`, `billingInterval` |
+| Renewal charge | `orders->paid` with `PurchaseType::SUBSCRIPTION_RENEWAL` and a new `orderId` |
+| Free trial starts (nothing paid) | `$cekat->subscriptions->started` with `isTrial: true` |
+| Plan upgrade or downgrade | `subscriptions->changed`; a proration charge is `orders->paid` with `PurchaseType::SUBSCRIPTION_CHANGE` |
+| Subscription cancelled | `subscriptions->canceled` (`endsAt` for cancel at period end) |
+| Credit top-up | `orders->paid` with `PurchaseType::TOP_UP`; credits as the item `quantity` |
+| Free order (100% coupon) | `orders->paid` with `amount: 0` |
 
 ```php
-$cekat->orderPaid($order->total, $order->currency, new EventInput(
-    email: $order->email,
-    eventId: 'order-paid-' . $order->id,
-    occurredAt: $order->paidAt,
-));
+use Cekat\EventSdk\Item;
+use Cekat\EventSdk\Order;
+use Cekat\EventSdk\PaymentMethod;
+use Cekat\EventSdk\PurchaseType;
+use Cekat\EventSdk\SalesChannel;
+use Cekat\EventSdk\Subscription;
+
+$ack = $cekat->orders->paid(new Order(
+    orderId: 'INV-10977',
+    amount: 2235000,
+    currency: 'IDR',
+    purchaseType: PurchaseType::ONE_TIME,
+    salesChannel: SalesChannel::WEBSITE,
+    paymentMethod: PaymentMethod::QRIS,
+    discountAmount: 100000,
+    shippingAmount: 15000,
+    items: [
+        new Item(productId: 'SKU-01', name: 'Kelas Bisnis Online', quantity: 1, price: 1110000),
+        new Item(productId: 'SKU-07', name: 'Template Pack', quantity: 2, price: 605000, variant: 'Pro'),
+    ],
+), new EventInput(email: 'maya.p@example.com', occurredAt: $paidAt, properties: ['outlet_name' => 'Jakarta']));
+
+$cekat->subscriptions->started(
+    new Subscription(subscriptionId: 'SUB-3400', planId: 'pro-monthly', isTrial: true, trialEndsAt: $trialEndsAt),
+    new EventInput(email: 'maya.p@example.com'),
+);
 ```
+
+Amounts are numbers in major units (`150000` for Rp150.000, `12.5` for $12.50); dates are any `DateTimeInterface`, sent in UTC. `amount` is required on `orders->created`, `orders->paid` and `orders->refunded`, so `0` records a free order rather than a forgotten amount. The SDK checks only that required fields are present (`orderId`, `amount` and `currency`; `refundId` on refunds; `subscriptionId` and `plan` or `planId` on subscription starts and changes) and that numbers are finite. Cekat checks everything else and rejects with a `ContractException` listing every invalid property. The constants (`PurchaseType`, `SalesChannel`, `PaymentMethod`, `BillingInterval`) are provided, but any string is accepted. `properties` must not repeat a typed field; your own extra properties are stored as sent.
+
+Cekat derives the event ID of these events from `orderId`, `refundId` or `subscriptionId`, so sending the same order twice, or a retry after a lost response, returns an acknowledgement with `duplicate` true and is stored once. `$ack->eventId` is that ID; `$ack->warnings` lists remarks such as a missing recommended field.
+
+## Event IDs and timestamps
+
+Every event carries an `occurred_at` timestamp: `occurredAt` (any `DateTimeInterface`), or the time of the call. It is fixed before the first attempt and reused by every retry. Cekat accepts it within the last 24 hours and up to 1 hour ahead. The SDK sends no `event_id`: Cekat assigns it and returns it as `$ack->eventId`. Upgrading from 0.x? See [migrating to 1.0](../docs/migration-1.0.md).
 
 ## Request visitor context
 
@@ -158,17 +199,23 @@ All exceptions extend `Cekat\EventSdk\Exception\CekatException`:
 | `ValidationException` | Invalid configuration or event input; nothing was sent. |
 | `AuthenticationException` | HTTP 401. Extends `ApiException`. |
 | `EventDefinitionNotFoundException` | HTTP 404. Extends `ApiException`. |
-| `ApiException` | Any other non-200 response: `statusCode`, `serverCode`, bounded `rawBody`, `attempts`. |
-| `ResponseDecodeException` | HTTP 200 whose body was invalid, over 65,536 bytes, or unreadable. The event was received. |
+| `ContractException` | HTTP 422: the event breaks its contract and nothing was stored. `errors` lists every invalid property as an `Issue`. Extends `ApiException`. |
+| `ApiException` | Any other non-2xx response: `statusCode`, `serverCode`, bounded `rawBody`, `attempts`. |
+| `ResponseDecodeException` | A 2xx response whose body was invalid, over 65,536 bytes, or unreadable. The event was received. |
 | `TransportException` | No response after all attempts. `deliveryOutcomeUnknown` is `true`: Cekat may have received it. |
 
 ```php
 use Cekat\EventSdk\Exception\ApiException;
 use Cekat\EventSdk\Exception\CekatException;
+use Cekat\EventSdk\Exception\ContractException;
 use Cekat\EventSdk\Exception\TransportException;
 
 try {
-    $cekat->orderPaid(125000, 'IDR', $event);
+    $cekat->orders->paid($order, $event);
+} catch (ContractException $e) {
+    foreach ($e->errors as $issue) {
+        $logger->error('Cekat rejected the order', ['property' => $issue->property, 'message' => $issue->message]);
+    }
 } catch (TransportException $e) {
     $logger->warning('Cekat unreachable; delivery outcome unknown', ['attempts' => $e->attempts]);
 } catch (ApiException $e) {
@@ -180,7 +227,7 @@ try {
 
 Response bodies retained in exceptions are capped at 65,536 bytes. Transport exception messages never include request headers, and the access token is marked `#[\SensitiveParameter]`.
 
-Transport failures, per-attempt timeouts, and HTTP 429, 500, 502, 503, and 504 are retried, up to `retryCount` retries (default 2). Delays use capped exponential full jitter (up to 100ms, 200ms, 400ms, 800ms, then 1s). A valid `Retry-After` header raises the delay to the server's value; above 5 seconds the SDK throws immediately instead of blocking. Other statuses, including 400, 401, and 404, are not retried, and a received 200 is never retried. A retry after an unknown outcome can create a **duplicate** event; retries reuse the same `event_id`, but the SDK does not guarantee server-side deduplication.
+Transport failures, per-attempt timeouts, and HTTP 429, 500, 502, 503, and 504 are retried, up to `retryCount` retries (default 2). Delays use capped exponential full jitter (up to 100ms, 200ms, 400ms, 800ms, then 1s). A valid `Retry-After` header raises the delay to the server's value; above 5 seconds the SDK throws immediately instead of blocking. Other statuses, including 400, 401, 404, and 422, are not retried, and a received 2xx is never retried. Order and subscription retries are deduplicated by Cekat; other events may be **duplicated** by a retry after an unknown outcome.
 
 PHP has no portable caller cancellation, so bound each call with `timeoutSeconds` and `retryCount`.
 
@@ -192,14 +239,14 @@ use Cekat\EventSdk\ClientOptions;
 $cekat = new Client($token, new ClientOptions(baseUrl: 'https://t.cekat.ai', timeoutSeconds: 3.0, retryCount: 2));
 ```
 
-`baseUrl` must be an absolute HTTP(S) origin without credentials, path, query, or fragment; the SDK always posts to `/api/events/ingest`. Requests send `User-Agent: cekat-event-sdk-php/<version>`.
+`baseUrl` must be an absolute HTTP(S) origin without credentials, path, query, or fragment; the SDK always posts to `/api/v2/events/ingest`. Requests send `User-Agent: cekat-event-sdk-php/<version>`.
 
 The default `GuzzleTransport` enforces the per-attempt timeout (connection, headers, and body), never follows redirects, reads at most 65,537 response bytes, and opens a fresh connection per attempt so libcurl cannot silently resend a request on a stale keep-alive connection. You may pass your own `GuzzleHttp\ClientInterface` to `GuzzleTransport`. `Psr18Transport` accepts any PSR-18 client, but PSR-18 has no portable per-request timeout: configure the timeout (and disable redirects) on the client you inject.
 
 ## Local package preparation
 
 ```sh
-./scripts/package --version 0.4.0 --output /absolute/empty-directory
+./scripts/package --version 1.0.0 --output /absolute/empty-directory
 ```
 
 Runs `composer validate --strict`, installs dependencies, runs `composer audit`, the unit tests, PHPStan, and PHP-CS-Fixer, then writes a Composer archive and a SHA-256 `manifest.json`. It never uploads, signs, tags, or pushes. Because Packagist reads `composer.json` from a repository root, releases go through a generated mirror: pushing a `php/vX.Y.Z` tag makes the repository's `release-php.yml` workflow copy this directory to [cekataiofficial/cekat-event-sdk-php](https://github.com/cekataiofficial/cekat-event-sdk-php) and tag it `vX.Y.Z`, which is what Packagist reads. Development stays here. See the root release checklist.

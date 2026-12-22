@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   ApiError,
+  ContractError,
   AuthenticationError,
   EventDefinitionNotFoundError,
   ResponseDecodeError,
@@ -12,12 +13,12 @@ import { SDK_VERSION } from '../../src/node/version.js';
 import packageManifest from '../../package.json' with { type: 'json' };
 
 const config: DeliveryConfig = {
-  url: 'https://server.example/api/events/ingest',
+  url: 'https://server.example/api/v2/events/ingest',
   accessToken: 'token-that-must-not-leak',
   timeoutMs: 10_000,
   retryCount: 2,
 };
-const payload = { event_key: 'order_paid', event_id: 'evt-1', occurred_at: '2026-09-13T01:15:30.250Z', is_common: true, email: 'ada@example.test' };
+const payload = { event_key: 'order_paid', occurred_at: '2026-09-13T01:15:30.250Z', email: 'ada@example.test' };
 const success = JSON.stringify({
   success: true,
   data: { success: true, message: 'accepted', event_key: 'order_paid', validated_properties: ['order_id'] },
@@ -67,7 +68,39 @@ describe('deliver protocol and bounded bodies', () => {
       headers: { authorization: `Bearer ${config.accessToken}`, 'content-type': 'application/json', 'user-agent': `cekat-event-sdk-node/${SDK_VERSION} ${process.versions.bun === undefined ? `node/${process.versions.node}` : `bun/${process.versions.bun}`}` },
       body: JSON.stringify(payload),
     }));
-    expect(ack).toEqual({ success: true, message: 'accepted', eventKey: 'order_paid', validatedProperties: ['order_id'], rawBody: success });
+    expect(ack).toEqual({ success: true, message: 'accepted', eventKey: 'order_paid', validatedProperties: ['order_id'], duplicate: false, warnings: [], rawBody: success });
+  });
+
+  it('accepts any 2xx and exposes the v2 acknowledgement fields', async () => {
+    const body = JSON.stringify({ success: true, data: {
+      success: true, message: 'already accepted', event_key: 'order_paid', validated_properties: ['order_id'],
+      event_id: 'evt-1', duplicate: true, contract_version: 1,
+      warnings: [{ code: 'missing_recommended', property: 'items', message: 'items is recommended' }, { code: 7 }],
+    } });
+    const ack = await deliver(config, payload, {}, dependencies(vi.fn(async () => response(202, body))));
+    expect(ack).toEqual({
+      success: true, message: 'already accepted', eventKey: 'order_paid', validatedProperties: ['order_id'],
+      eventId: 'evt-1', duplicate: true, contractVersion: 1,
+      warnings: [{ code: 'missing_recommended', property: 'items', message: 'items is recommended' }], rawBody: body,
+    });
+    const malformed = await rejected(() => deliver(config, payload, {}, dependencies(async () => response(202, '{oops'))));
+    expect(malformed).toBeInstanceOf(ResponseDecodeError);
+    expect(malformed).toMatchObject({ status: 202, attempts: 1 });
+  });
+
+  it('maps a 422 to a ContractError with every issue, without retrying', async () => {
+    const issues = [
+      { code: 'missing_required', property: 'order_id', message: 'order_id is required' },
+      { code: 'invalid_type', property: 'items[1].price', expected: 'number', received: 'string', hint: 'Send a plain number', message: 'items[1].price must be a number' },
+    ];
+    const body = JSON.stringify({ success: false, error: 'order_paid violates its contract: 2 invalid properties', code: 'contract_violation', errors: issues });
+    const fetch = vi.fn(async () => response(422, body));
+    const error = await rejected(() => deliver({ ...config, retryCount: 2 }, payload, {}, dependencies(fetch)));
+    expect(error).toBeInstanceOf(ContractError);
+    expect(error).toMatchObject({ status: 422, code: 'contract_violation', errors: issues, rawBody: body, attempts: 1, deliveryOutcomeUnknown: false, message: 'order_paid violates its contract: 2 invalid properties' });
+    expect(fetch).toHaveBeenCalledOnce();
+    const unreadable = await rejected(() => deliver(config, payload, {}, dependencies(async () => response(422, 'nope'))));
+    expect(unreadable).toMatchObject({ name: 'ContractError', errors: [], message: 'Unprocessable Entity' });
   });
 
   it('reports the package version in the User-Agent', () => {
@@ -128,7 +161,7 @@ describe('deliver protocol and bounded bodies', () => {
   it('maps conforming and malformed non-200 responses while retaining raw text', async () => {
     const conforming = JSON.stringify({ success: false, error: 'bad event', code: 'bad_event' });
     const cases: readonly [number, new (...args: never[]) => Error][] = [
-      [400, ApiError as never], [401, AuthenticationError as never], [404, EventDefinitionNotFoundError as never], [422, ApiError as never],
+      [400, ApiError as never], [401, AuthenticationError as never], [404, EventDefinitionNotFoundError as never], [409, ApiError as never],
     ];
     for (const [status, ErrorType] of cases) {
       const error = await rejected(() => deliver(config, payload, {}, dependencies(async () => response(status, conforming, 'Fallback'))));
