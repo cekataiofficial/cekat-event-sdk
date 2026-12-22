@@ -31,10 +31,10 @@ CI: `go` job `go-version`: 1.22.12, stable. Release readiness installs `go-versi
 | Framework or integration | Supported | Tested versions |
 | --- | --- | --- |
 | Express | 4.17+, 5 | 5.2.1, 4.22.2 |
-| Fastify | 4, 5 | 5.12.4, 4.29.1 |
-| Koa | 2.13+, 3 | 3.2.1, 2.16.4 |
-| NestJS | 10, 11, 12 | 12.0.1, 10.4.22 |
-| Next.js | 14, 15, 16 (Node runtime) | 16.3.5 |
+| Fastify | 4, 5 | 5.12.10, 4.29.1 |
+| Koa | 2.13+, 3 | 3.3.1, 2.16.4 |
+| NestJS | 10, 11, 12 | 12.7.4, 10.4.22 |
+| Next.js | 14, 15, 16 (Node runtime) | 16.5.3 |
 | Bun.serve, Hono, Elysia | fetch-style handlers via @cekatai/event-sdk/fetch | 1.2.5, 1.3.14, 1.4.2 |
 
 CI: `node` job `node-version`: 22.12.0, 24; `bun` job `bun-version`: 1.2.5, 1.3.14, 1.4.2. Release readiness installs `node-version` 24.
