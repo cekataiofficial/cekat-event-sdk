@@ -192,7 +192,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - python-version: '3.10'
+          - python-version: '3.11'
             dependencies: lowest
           # Also runs Ruff, mypy, pip-audit, build, and twine check through scripts/package.
           - python-version: '3.14'

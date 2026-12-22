@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/gofiber/fiber/v3 v3.5.0
-	golang.cekat.ai/event-sdk v0.4.0
+	golang.cekat.ai/event-sdk v1.0.0
 )
 
 require (

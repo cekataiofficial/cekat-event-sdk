@@ -17,10 +17,10 @@ Retrieved: 2026-09-13 (UTC). Machine-readable PyPI observations: [compatibility-
 | 3.14 | bugfix | 2030-10 | 3.14.7 |
 | 3.13 | bugfix | 2029-10 | 3.13.15 |
 | 3.12 | security | 2028-10 | 3.12.14 |
-| 3.11 | security | 2027-10 | 3.11.16 |
+| 3.11 | security | 2027-10 | 3.11.18 |
 | 3.10 | security | **2026-10** | 3.10.21 |
 
-`requires-python` is `>=3.10`, the oldest maintained line. Python 3.10 reaches end of life in October 2026; the floor stays until a release after that date, when it moves to 3.11. Nothing in the SDK needs a newer interpreter.
+`requires-python` is `>=3.11`, the oldest maintained line. Python 3.10 reached end of life in October 2026, so 1.0.0 does not support it. Nothing in the SDK needs a newer interpreter.
 
 ## Runtime dependencies
 
@@ -33,7 +33,7 @@ Retrieved: 2026-09-13 (UTC). Machine-readable PyPI observations: [compatibility-
 
 | Extra | Range | Evidence |
 | --- | --- | --- |
-| `django` | `Django>=5.2,<7` | 6.1.1 (requires Python >= 3.12, supported until 2027-12); 6.0.8 (until 2027-04); 5.2.17 LTS (until 2028-04, Python 3.10+). Django 5.2 is the only maintained line for Python 3.10 and 3.11. |
+| `django` | `Django>=5.2,<7` | 6.1.1 (requires Python >= 3.12, supported until 2027-12); 6.0.8 (until 2027-04); 5.2.17 LTS (until 2028-04, Python 3.10+). Django 5.2 is the only maintained line for Python 3.11. |
 | `flask` | `Flask>=3.1,<4` | 3.1.3 latest (requires Python >= 3.9). Flask supports its latest feature release. |
 | `asgi` | `starlette>=0.41,<2` | 1.6.0 latest (requires Python >= 3.10). The middleware uses only the ASGI 3 interface, so any ASGI server or framework works. |
 | `fastapi` | `fastapi>=0.115.3,<1` | 0.141.1 latest (requires Python >= 3.10). 0.115.3 is the first release accepting Starlette 0.41. |
@@ -51,6 +51,7 @@ Every row ran the unit, integration (Django, Flask, Starlette, FastAPI), and pac
 | Python | Profile | httpx | anyio | Django | Flask | Starlette | FastAPI | pytest / pytest-asyncio | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 3.10.21 (Docker) | lowest (`constraints-lowest.txt`) | 0.27.0 | 4.5.0 | 5.2 | 3.1.0 | 0.41.0 | 0.115.3 | 8.3.0 / 0.24.0 | 160 passed |
+| 3.11.18 (Docker, 2026-12-22, unit, integration, and packaging tests only) | lowest (`constraints-lowest.txt`) | 0.27.0 | 4.5.0 | 5.2 | 3.1.0 | 0.41.0 | 0.115.3 | 8.3.0 / 0.24.0 | 170 passed |
 | 3.12.13 (macOS) | highest | 0.28.1 | 4.15.1 | 6.1.1 | 3.1.3 | 1.6.0 | 0.141.1 | 9.1.1 / 1.4.0 | 160 passed |
 | 3.14.7 (Docker) | highest | 0.28.1 | 4.15.1 | 6.1.1 | 3.1.3 | 1.6.0 | 0.141.1 | 9.1.1 / 1.4.0 | 160 passed, mypy and Ruff clean |
 

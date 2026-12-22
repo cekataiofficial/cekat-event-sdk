@@ -2,7 +2,7 @@
 
 Send identity-bearing events from Python backends to Cekat and connect them to the browser visitor that triggered the request.
 
-- Python 3.10+; typed (`py.typed`); depends only on `httpx` and `anyio`.
+- Python 3.11+; typed (`py.typed`); depends only on `httpx` and `anyio`.
 - Blocking `Client` and non-blocking `AsyncClient` (asyncio or Trio).
 - Request visitor context for Django, Flask, Starlette, FastAPI, and any ASGI app.
 

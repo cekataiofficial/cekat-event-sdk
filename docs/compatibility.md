@@ -8,7 +8,7 @@ Verified on 2026-09-14. Each SDK's evidence document records the official source
 | --- | --- | --- | --- |
 | [Go](../go/README.md) | Go `1.22` | 1.22.12 → 1.27.1 | [COMPATIBILITY.md](../go/COMPATIBILITY.md) |
 | [Node.js and Bun](../node/README.md) | Node.js `>=22.12.0 <28.0.0`; Bun `>=1.2.5` | 22.12.0 → 24.21.0 | [compatibility.md](../node/docs/compatibility.md) |
-| [Python](../python/README.md) | CPython `>=3.10` | 3.10.21 → 3.14.7 | [compatibility.md](../python/docs/compatibility.md) |
+| [Python](../python/README.md) | CPython `>=3.11` | 3.11.18 → 3.14.7 | [compatibility.md](../python/docs/compatibility.md) |
 | [PHP](../php/README.md) | PHP `^8.2` | 8.2.33 → 8.5.10 | [compatibility.md](../php/docs/compatibility.md) |
 | [Java](../java/README.md) | Java `17` | 17.0.20 → 25.0.4 | [compatibility.md](../java/compatibility.md) |
 | [.NET](../dotnet/README.md) | .NET `net8.0` | 8.0.425 → 10.0.401 | [COMPATIBILITY.md](../dotnet/COMPATIBILITY.md) |
@@ -48,9 +48,9 @@ CI: `node` job `node-version`: 22.12.0, 24; `bun` job `bun-version`: 1.2.5, 1.3.
 | Starlette | 0.41+, 1.x | 0.41.0, 1.6.0 |
 | FastAPI | 0.115.3+ | 0.115.3, 0.141.1 |
 
-CI: `python` job `python-version`: 3.10, 3.14. Release readiness installs `python-version` 3.14.
+CI: `python` job `python-version`: 3.11, 3.14. Release readiness installs `python-version` 3.14.
 
-Upcoming end of support: CPython 3.10 on 2026-10.
+Upcoming end of support: CPython 3.11 on 2027-10.
 
 ## PHP
 
@@ -95,7 +95,7 @@ Upcoming end of support: .NET 8.0 on 2026-11-10.
 
 CI: `ruby` job `ruby-version`: 3.3, 3.4, 4.0; `ruby` job `rails`: 8.0, 8.1, 8.1; `ruby` job `rack`: 2.2, 3.1, 3.2. Release readiness installs `ruby-version` 4.0.
 
-Upcoming end of support: Rails 8.0 on 2026-11-07; Ruby 3.3 on 2027-03-31.
+Upcoming end of support: Rails 8.0 on 2027-01-31; Ruby 3.3 on 2027-03-31.
 
 ## Keeping this current
 
