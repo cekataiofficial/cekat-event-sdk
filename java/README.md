@@ -212,7 +212,7 @@ CekatClient client = new CekatClient(token, CekatClientOptions.builder()
 
 ```sh
 ./mvnw verify                                    # tests; Checkstyle and SpotBugs also run on JDK 21+
-./mvnw verify -Dspring-boot.version=4.0.8        # test the Spring module against another Boot line
+./mvnw verify -Dspring-boot.version=4.0.11        # test the Spring module against another Boot line
 ./scripts/package --version 1.0.0 --output /absolute/empty-directory
 ```
 

@@ -18,9 +18,9 @@
       "release_readiness": { "key": "go-version", "value": "stable" },
       "frameworks": [
         { "name": "net/http", "supported": "standard library", "declared_in": null, "tested": [] },
-        { "name": "Chi", "supported": "v5.3.2+", "declared_in": { "file": "go/middleware/chi/go.mod", "contains": "github.com/go-chi/chi/v5 v5.3.2" }, "tested": ["v5.3.2"] },
+        { "name": "Chi", "supported": "v5.4.0+", "declared_in": { "file": "go/middleware/chi/go.mod", "contains": "github.com/go-chi/chi/v5 v5.4.0" }, "tested": ["v5.4.0"] },
         { "name": "Gin", "supported": "v1.12.0+", "declared_in": { "file": "go/middleware/gin/go.mod", "contains": "github.com/gin-gonic/gin v1.12.0" }, "tested": ["v1.12.0"] },
-        { "name": "Echo", "supported": "v4.15.4+", "declared_in": { "file": "go/middleware/echo/go.mod", "contains": "github.com/labstack/echo/v4 v4.15.4" }, "tested": ["v4.15.4"] },
+        { "name": "Echo", "supported": "v4.16.3+", "declared_in": { "file": "go/middleware/echo/go.mod", "contains": "github.com/labstack/echo/v4 v4.16.3" }, "tested": ["v4.16.3"] },
         { "name": "Fiber", "supported": "v3.5.0+", "declared_in": { "file": "go/middleware/fiber/go.mod", "contains": "github.com/gofiber/fiber/v3 v3.5.0" }, "tested": ["v3.5.0"] }
       ],
       "end_of_support": []
@@ -107,7 +107,7 @@
       ],
       "ci": [
         { "job": "java", "key": "java-version", "values": ["17", "25"] },
-        { "job": "java", "key": "spring-boot", "values": ["4.0.8", "4.1.1"] }
+        { "job": "java", "key": "spring-boot", "values": ["4.0.11", "4.1.4"] }
       ],
       "profiles": [
         { "name": "minimum", "ci_value": "17", "observed": "17.0.20" },
@@ -115,7 +115,7 @@
       ],
       "release_readiness": { "key": "java-version", "value": "25" },
       "frameworks": [
-        { "name": "Spring Boot", "supported": "4.0, 4.1", "declared_in": { "file": "java/pom.xml", "contains": "<spring-boot.version>4.1.1</spring-boot.version>" }, "tested": ["4.0.8", "4.1.1"] },
+        { "name": "Spring Boot", "supported": "4.0, 4.1", "declared_in": { "file": "java/pom.xml", "contains": "<spring-boot.version>4.1.4</spring-boot.version>" }, "tested": ["4.0.11", "4.1.4"] },
         { "name": "Jakarta Servlet", "supported": "6.0+", "declared_in": { "file": "java/pom.xml", "contains": "<jakarta-servlet-api.version>6.0.0</jakarta-servlet-api.version>" }, "tested": ["6.0.0"] }
       ],
       "end_of_support": [

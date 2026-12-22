@@ -19,9 +19,9 @@ Verified on 2026-12-22. Each SDK's evidence document records the official source
 | Framework or integration | Supported | Tested versions |
 | --- | --- | --- |
 | net/http | standard library | — |
-| Chi | v5.3.2+ | v5.3.2 |
+| Chi | v5.4.0+ | v5.4.0 |
 | Gin | v1.12.0+ | v1.12.0 |
-| Echo | v4.15.4+ | v4.15.4 |
+| Echo | v4.16.3+ | v4.16.3 |
 | Fiber | v3.5.0+ | v3.5.0 |
 
 CI: `go` job `go-version`: 1.22.12, stable. Release readiness installs `go-version` stable.
@@ -68,10 +68,10 @@ Upcoming end of support: PHP 8.2 on 2026-12-31.
 
 | Framework or integration | Supported | Tested versions |
 | --- | --- | --- |
-| Spring Boot | 4.0, 4.1 | 4.0.8, 4.1.1 |
+| Spring Boot | 4.0, 4.1 | 4.0.11, 4.1.4 |
 | Jakarta Servlet | 6.0+ | 6.0.0 |
 
-CI: `java` job `java-version`: 17, 25; `java` job `spring-boot`: 4.0.8, 4.1.1. Release readiness installs `java-version` 25.
+CI: `java` job `java-version`: 17, 25; `java` job `spring-boot`: 4.0.11, 4.1.4. Release readiness installs `java-version` 25.
 
 Upcoming end of support: Spring Boot 4.0 on 2026-12-31.
 

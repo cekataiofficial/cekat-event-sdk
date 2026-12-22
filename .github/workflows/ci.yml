@@ -51,7 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The core module's floor. Framework adapters require Go 1.25+ and run in "current".
+          # The core module's floor. Framework adapters require newer Go (up to 1.26) and run in "current".
           - profile: minimum
             go-version: '1.22.12'
             modules: . internal/conformance
@@ -409,10 +409,10 @@ jobs:
       matrix:
         include:
           - java-version: '17'
-            spring-boot: '4.0.8'
+            spring-boot: '4.0.11'
           # JDK 21+ also runs Checkstyle and SpotBugs through the static-analysis profile.
           - java-version: '25'
-            spring-boot: '4.1.1'
+            spring-boot: '4.1.4'
     defaults:
       run:
         working-directory: java

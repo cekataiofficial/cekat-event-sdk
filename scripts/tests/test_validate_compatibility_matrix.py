@@ -101,7 +101,7 @@ class DriftTest(unittest.TestCase):
         cases = [
             ("go-version: '1.22.12'", "go-version: '1.23.0'", "job 'go' has go-version \\['1.23.0', 'stable'\\]"),
             ("bun-version: ['1.2.5', '1.3.14', '1.4.2']", "bun-version: ['1.2.5', '1.4.2']", "job 'bun' has bun-version"),
-            ("spring-boot: '4.1.1'", "spring-boot: '4.1.2'", "job 'java' has spring-boot"),
+            ("spring-boot: '4.1.4'", "spring-boot: '4.1.2'", "job 'java' has spring-boot"),
             ("dependencies: symfony-6.4-floor", "dependencies: symfony-7.4-floor", "job 'php' has dependencies"),
         ]
         for old, new, message in cases:
