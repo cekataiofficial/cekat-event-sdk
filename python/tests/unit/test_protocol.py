@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -139,7 +139,7 @@ def test_jitter_bounds() -> None:
     ],
 )
 def test_parse_retry_after(value: str | None, expected: float | None) -> None:
-    now = datetime(2026, 9, 13, tzinfo=timezone.utc)
+    now = datetime(2026, 9, 13, tzinfo=UTC)
     assert parse_retry_after(value, now) == expected
 
 

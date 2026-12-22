@@ -11,7 +11,7 @@ import json
 import platform
 import sys
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 PACKAGES = (
     "anyio",
@@ -38,7 +38,7 @@ def metadata(name: str) -> dict[str, object]:
 def main() -> None:
     result = {
         "schema_version": 1,
-        "observed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "observed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "executing_python": platform.python_version(),
         "sources": {
             "python": "https://devguide.python.org/versions/",
